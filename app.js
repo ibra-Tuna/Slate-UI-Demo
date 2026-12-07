@@ -5,6 +5,13 @@
 (() => {
   'use strict';
 
+  /* Rust / Tauri v2 IPC bridge (falls back to local browser state when running standalone) */
+  const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI__?.invoke || null;
+  window.SLATE_BRIDGE = {
+    isNative: Boolean(tauriInvoke),
+    invoke: (cmd, args = {}) => (tauriInvoke ? tauriInvoke(cmd, args) : Promise.resolve(null))
+  };
+
   /* ------------------------------ helpers ------------------------------ */
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -56,9 +63,8 @@
       }[lang] || 'Ask Slate…';
       inp.placeholder = sendMode === 'Ctrl + Enter' ? `${base} (Ctrl+Enter to send)` : base;
     }
-    const voiceExtOn = store.get('set.ext.voice', true);
     const micBtn = $('#voiceMicBtn');
-    if (micBtn) micBtn.style.display = voiceExtOn ? '' : 'none';
+    if (micBtn) micBtn.style.display = '';
     const autoConn = store.get('set.autoConnect', true);
     const rtDot = $('.runtime-dot');
     if (rtDot) rtDot.style.background = autoConn ? 'var(--green)' : 'var(--text-faint)';
@@ -74,6 +80,7 @@
       const map = { English: 'en', Français: 'fr', Deutsch: 'de', Español: 'es', 日本語: 'ja' };
       root.lang = map[value] || 'en';
       syncComposerMeta();
+  syncSkillPop();
     }
     if (key === 'sendKey' || key === 'autoConnect' || key === 'ext.voice') syncComposerMeta();
   }
@@ -502,15 +509,43 @@
     $$('[data-theme-label]').forEach(el => { el.textContent = root.dataset.theme.toUpperCase(); });
   }
 
-  function toggleTheme() {
+  function toggleTheme(originEl = null) {
     if (themeBusy) return;
     themeBusy = true;
     const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    root.dataset.theme = next;
-    store.set('theme', next);
-    syncThemeSwitch();
-    renderBrandMarks();
-    setTimeout(() => { themeBusy = false; }, 180);
+    const rect = originEl && originEl.getBoundingClientRect ? originEl.getBoundingClientRect() : null;
+    const x = rect ? Math.round(rect.left + rect.width / 2) : Math.round(window.innerWidth / 2);
+    const y = rect ? Math.round(rect.top + rect.height / 2) : Math.round(window.innerHeight / 2);
+    const maxR = Math.ceil(Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)));
+    root.style.setProperty('--theme-x', x + 'px');
+    root.style.setProperty('--theme-y', y + 'px');
+    root.style.setProperty('--theme-r', maxR + 'px');
+
+    const applyTheme = () => {
+      root.dataset.theme = next;
+      store.set('theme', next);
+      syncThemeSwitch();
+      renderBrandMarks();
+    };
+
+    root.classList.add('is-theme-switching');
+    if (document.startViewTransition) {
+      const vt = document.startViewTransition(applyTheme);
+      vt.finished.finally(() => {
+        root.classList.remove('is-theme-switching');
+        themeBusy = false;
+      });
+    } else {
+      applyTheme();
+      const splash = document.createElement('div');
+      splash.className = 'theme-splash-fallback';
+      document.body.appendChild(splash);
+      setTimeout(() => {
+        splash.remove();
+        root.classList.remove('is-theme-switching');
+        themeBusy = false;
+      }, 500);
+    }
   }
   syncThemeSwitch();
   renderBrandMarks();
@@ -522,34 +557,36 @@
   const railBtns = $$('.rail-btn[data-view]');
   let historyCleared = false;
   const THREADS = [
-    { title: 'Refactor design tokens', meta: 'now', tag: 'main', preview: 'Normalize the 5-step surface scale…', active: true, unread: false },
-    { title: 'Voice orb motion study', meta: '12m', tag: 'voice', preview: 'Dot matrix, three styles, breathing…', unread: true },
-    { title: 'Terminal approval flow', meta: '1h', tag: 'shell', preview: 'Awaiting confirmation on rm -rf…', unread: true },
-    { title: 'Landing hero copy', meta: 'Yesterday', tag: 'copy', preview: 'Local-first monochrome workspace…' },
-    { title: 'Screenshot cleanup', meta: 'Yesterday', tag: 'assets', preview: 'Crop and flatten the media set…' },
-    { title: 'Sprint checkpoint 4', meta: 'Mon', tag: 'plan', preview: 'Ship the resizable shell + voice mode…' }
+    { id: 't-1', title: 'Refactor design tokens', meta: 'now', tag: 'main', preview: 'Normalize the 5-step surface scale…', active: true, unread: false, group: 'Today' },
+    { id: 't-2', title: 'Voice orb motion study', meta: '12m', tag: 'voice', preview: 'Dot matrix, three styles, breathing…', unread: true, group: 'Today' },
+    { id: 't-3', title: 'Terminal approval flow', meta: '1h', tag: 'shell', preview: 'Awaiting confirmation on rm -rf…', unread: true, group: 'Today' },
+    { id: 't-4', title: 'Landing hero copy', meta: 'Yesterday', tag: 'copy', preview: 'Local-first monochrome workspace…', group: 'Earlier' },
+    { id: 't-5', title: 'Screenshot cleanup', meta: 'Yesterday', tag: 'assets', preview: 'Crop and flatten the media set…', group: 'Earlier' },
+    { id: 't-6', title: 'Sprint checkpoint 4', meta: 'Mon', tag: 'plan', preview: 'Ship the resizable shell + voice mode…', group: 'Earlier' }
   ];
 
   function threadRow(t, i) {
-    return `<button class="thread-item ${t.active ? 'active' : ''} ${t.unread ? 'unread' : ''}" data-thread="${esc(t.title)}" style="animation-delay:${i * 26}ms">
-      <div class="ti-top"><span class="ti-title">${esc(t.title)}</span><span class="ti-meta">${esc(t.meta)}</span></div>
-      <div class="ti-bottom"><span class="ti-tag">${esc(t.tag)}</span><span class="ti-preview">${esc(t.preview)}</span>${t.unread ? '<span class="ti-badge"></span>' : ''}</div>
-    </button>`;
+    return `<div class="thread-item ${t.active ? 'active' : ''} ${t.unread ? 'unread' : ''}" role="button" tabindex="0" data-thread-id="${esc(t.id)}" data-thread="${esc(t.title)}" style="animation-delay:${i * 26}ms">
+      <div class="ti-top"><span class="ti-title">${esc(t.title)}</span>${t.unread ? '<span class="ti-badge"></span>' : ''}<button type="button" class="ti-del" data-delete-thread="${esc(t.id)}" aria-label="Delete ${esc(t.title)}" title="Delete thread">${icon('trash', 'icon icon-11')}</button></div>
+      <div class="ti-bottom"><span class="ti-tag">${esc(t.tag)}</span><span class="ti-preview">${esc(t.preview)}</span><span class="ti-meta">${esc(t.meta)}</span></div>
+    </div>`;
   }
 
   function renderDrawer(view = 'threads') {
+    if (view === 'models') view = 'threads';
     drawer.dataset.view = view;
     drawer.setAttribute('aria-label', view === 'threads' ? 'Threads panel' : view.charAt(0).toUpperCase() + view.slice(1) + ' panel');
     if (view === 'threads') {
+      const today = THREADS.filter(t => t.group !== 'Earlier');
+      const earlier = THREADS.filter(t => t.group === 'Earlier');
       drawer.innerHTML = `
-        <div class="drawer-head"><span class="drawer-title">Threads</span><span class="drawer-sub">6 SESSIONS</span></div>
+        <div class="drawer-head"><span class="drawer-title">Threads</span></div>
         <div class="drawer-search">${icon('search', 'icon icon-13')}<input id="drawerSearch" placeholder="Search threads…" aria-label="Search threads"><button class="search-clear" id="drawerSearchClear" aria-label="Clear search" hidden><svg class="icon icon-12"><use href="#i-x"/></svg></button><kbd>⌘K</kbd></div>
+        <button class="drawer-new-session" data-action="new-session" title="New session (Ctrl N)">${icon('plus', 'icon icon-13')}New session</button>
         <div class="drawer-scroll">
-          <div class="drawer-label">Today</div>
-          ${THREADS.slice(0, 3).map(threadRow).join('')}
-          <div class="drawer-label">Earlier</div>
-          ${THREADS.slice(3).map((t, i) => threadRow(t, i + 3)).join('')}
-          <button class="drawer-cta" data-action="new-session">${icon('plus', 'icon icon-12')}New session</button>
+          ${today.length ? `<div class="drawer-label">Today</div>${today.map((t, i) => threadRow(t, i)).join('')}` : ''}
+          ${earlier.length ? `<div class="drawer-label">Earlier</div>${earlier.map((t, i) => threadRow(t, i + today.length)).join('')}` : ''}
+          ${!THREADS.length ? `<div class="drawer-empty">${icon('chat', 'icon icon-16')}<span>No active sessions.</span></div>` : ''}
         </div>`;
     } else if (view === 'history') {
       drawer.innerHTML = `
@@ -560,9 +597,9 @@
           <div class="drawer-label">Checkpoints</div>
           ${[
             ['Checkpoint #4', '12 files · just now'], ['Checkpoint #3', '8 files · 12:42'], ['Checkpoint #2', '14 files · 11:58'], ['Checkpoint #1', '6 files · 11:20']
-          ].map(([n, m], i) => `<button class="file-row" data-action="restore-checkpoint" data-cp="${n}"><span class="model-dot" style="${i === 0 ? 'background:var(--text-primary);border-color:var(--text-primary)' : ''}"></span><span>${n}</span><span class="file-size">${m}</span></button>`).join('')}
+          ].map(([n, m], i) => `<button class="file-row" data-action="restore-checkpoint" data-cp="${n}" style="animation-delay:${i * 26}ms"><span class="model-dot" style="${i === 0 ? 'background:var(--text-primary);border-color:var(--text-primary)' : ''}"></span><span>${n}</span><span class="file-size">${m}</span></button>`).join('')}
           <div class="drawer-label">Sessions</div>
-          ${['Voice mode session — 4m 28s', 'Token refactor — 18m 04s', 'App shell resizing — 32m 11s'].map((s, i) => `<div class="file-row">${icon('history', 'icon icon-13')}<span>${s}</span><span class="file-size">${['now', '1h', '3h'][i]}</span></div>`).join('')}
+          ${['Voice mode session — 4m 28s', 'Token refactor — 18m 04s', 'App shell resizing — 32m 11s'].map((s, i) => `<div class="info-row" style="animation-delay:${(i + 4) * 26}ms">${icon('history', 'icon icon-13')}<span>${s}</span><span class="file-size">${['now', '1h', '3h'][i]}</span></div>`).join('')}
           `}
           <button class="drawer-cta" data-action="clear-history" ${historyCleared ? 'disabled' : ''}>${icon('trash', 'icon icon-12')}${historyCleared ? 'History cleared' : 'Clear local history'}</button>
         </div>`;
@@ -574,30 +611,15 @@
           <div class="drawer-label">src / design</div>
           ${[
             ['tokens.css', '12.4 KB'], ['theme.ts', '3.1 KB'], ['motion.ts', '5.8 KB'], ['voice-orb.ts', '9.2 KB']
-          ].map(([f, s]) => `<div class="file-row" data-file="${f}">${icon('file', 'icon icon-13')}<span>${f}</span><span class="file-dir">design</span><span class="file-size">${s}</span></div>`).join('')}
+          ].map(([f, s], i) => `<div class="file-row" data-file="${f}" style="animation-delay:${i * 26}ms">${icon('file', 'icon icon-13')}<span>${f}</span><span class="file-dir">design</span><span class="file-size">${s}</span></div>`).join('')}
           <div class="drawer-label">src / components</div>
           ${[
             ['AppShell.tsx', '18.6 KB'], ['Composer.tsx', '7.4 KB'], ['VoiceStage.tsx', '11.9 KB'], ['Inspector.tsx', '6.2 KB'], ['Terminal.tsx', '4.8 KB']
-          ].map(([f, s]) => `<div class="file-row" data-file="${f}">${icon('code', 'icon icon-13')}<span>${f}</span><span class="file-size">${s}</span></div>`).join('')}
+          ].map(([f, s], i) => `<div class="file-row" data-file="${f}" style="animation-delay:${(i + 4) * 26}ms">${icon('code', 'icon icon-13')}<span>${f}</span><span class="file-size">${s}</span></div>`).join('')}
           <div class="drawer-label">brand</div>
           <div class="file-row" data-file="logo.svg">${icon('image', 'icon icon-13')}<span>logo.svg</span><span class="file-dir">22 × 5</span></div>
           <div class="file-row" data-file="icon.svg">${icon('image', 'icon icon-13')}<span>icon.svg</span><span class="file-dir">squircle</span></div>
           <button class="drawer-cta" data-action="attach-file">${icon('paperclip', 'icon icon-12')}Attach to prompt</button>
-        </div>`;
-    } else if (view === 'models') {
-      drawer.innerHTML = `
-        <div class="drawer-head"><span class="drawer-title">Models</span><span class="drawer-sub">4 LOCAL</span></div>
-        <div class="drawer-scroll">
-          <div class="drawer-label">Runtime</div>
-          <div class="model-row"><span class="model-dot"></span><div><div class="model-name">localhost:11434</div><div class="model-desc">Ollama · 4 models loaded</div></div><span class="model-speed">online</span></div>
-          <div class="drawer-label">Available</div>
-          ${[
-            ['gemma4:27b', 'Think · 32k context', '58.4 t/s', true],
-            ['qwen3-coder', 'Code · 64k context', '41.0 t/s', false],
-            ['llama3.2:3b', 'Fast · 8k context', '96.1 t/s', false],
-            ['nomic-embed', 'Embeddings', '—', false]
-          ].map(([n, d, s, active]) => `<button class="model-row ${active ? 'active' : ''}" data-model="${n}"><span class="model-dot"></span><div><div class="model-name">${n}</div><div class="model-desc">${d}</div></div><span class="model-speed">${s}</span></button>`).join('')}
-          <button class="drawer-cta" data-action="pull-model">${icon('download', 'icon icon-12')}Pull a model</button>
         </div>`;
     }
     bindDrawer();
@@ -683,17 +705,75 @@
         }
       });
     }
+    const activateThread = item => {
+      if (item.classList.contains('active')) return;
+      const curActive = THREADS.find(t => t.active);
+      if (curActive && !centerEl.classList.contains('is-empty')) {
+        threadSnapshots.set(curActive.id, stream.innerHTML);
+      }
+      const nextId = item.dataset.threadId;
+      THREADS.forEach(t => {
+        t.active = t.id === nextId;
+        if (t.active) t.unread = false;
+      });
+      $$('.thread-item', drawer).forEach(i => i.classList.remove('active'));
+      item.classList.add('active');
+      item.classList.remove('unread');
+      $('.ti-badge', item)?.remove();
+      const target = THREADS.find(t => t.id === nextId);
+      if (target) {
+        $('#threadTitle').textContent = target.title;
+        loadThreadSnapshot(target);
+      }
+    };
     $$('.thread-item', drawer).forEach(item => {
-      item.addEventListener('click', () => {
-        const curTitle = $('#threadTitle').textContent.trim();
-        if (curTitle && !centerEl.classList.contains('is-empty')) {
-          threadSnapshots.set(curTitle, stream.innerHTML);
+      item.addEventListener('click', e => {
+        if (e.target.closest('[data-delete-thread]')) return;
+        activateThread(item);
+      });
+      item.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('[data-delete-thread]')) {
+          e.preventDefault();
+          activateThread(item);
         }
-        $$('.thread-item', drawer).forEach(i => i.classList.remove('active', 'unread'));
-        item.classList.add('active');
-        const nextTitle = item.dataset.thread;
-        $('#threadTitle').textContent = nextTitle;
-        loadThreadSnapshot(nextTitle);
+      });
+    });
+    $$('[data-delete-thread]', drawer).forEach(del => {
+      del.addEventListener('click', e => {
+        e.stopPropagation();
+        const id = del.dataset.deleteThread;
+        const idx = THREADS.findIndex(t => t.id === id);
+        if (idx === -1) return;
+        const target = THREADS[idx];
+        const performDelete = () => {
+          const curIdx = THREADS.findIndex(t => t.id === id);
+          if (curIdx === -1) return;
+          const wasActive = THREADS[curIdx].active;
+          THREADS.splice(curIdx, 1);
+          threadSnapshots.delete(id);
+                if (wasActive) {
+            if (THREADS.length) {
+              const next = THREADS[Math.min(curIdx, THREADS.length - 1)];
+              THREADS.forEach(t => { t.active = t.id === next.id; if (t.active) t.unread = false; });
+              $('#threadTitle').textContent = next.title;
+              loadThreadSnapshot(next);
+            } else {
+              renderDrawer('threads');
+              newSession();
+              return;
+            }
+          }
+          renderDrawer('threads');
+        };
+        openModal({
+          title: 'Delete session?',
+          meta: target.title,
+          body: 'This will permanently remove this session and its local messages from Threads.',
+          confirm: 'Delete',
+          icon: 'trash',
+          danger: true,
+          onConfirm: performDelete
+        });
       });
     });
     $$('[data-file]', drawer).forEach(row => {
@@ -714,7 +794,6 @@
       row.addEventListener('click', () => {
         $$('.model-row', drawer).forEach(r => r.classList.remove('active'));
         row.classList.add('active');
-        $('#headMeta').textContent = row.dataset.model + ' · 24% ctx';
         toast('Runtime switched to ' + row.dataset.model, 'grid');
       });
     });
@@ -780,7 +859,7 @@
     btn.addEventListener('click', () => {
       const leftOverlay = settingsPage.classList.contains('open');
       if (leftOverlay) closeSettings();
-      if (voice.open) closeVoice();
+      if (voice.open && !voice.overlay) vmToggleOverlay(true);
       if (palette.classList.contains('open')) closePalette();
       const vmPop = document.getElementById('vmAudioPop');
       if (vmPop && vmPop.classList.contains('open')) vmPop.classList.remove('open');
@@ -933,16 +1012,21 @@
 
   const threadSnapshots = new Map();
 
-  function loadThreadSnapshot(title) {
-    if (threadSnapshots.has(title)) {
+  function loadThreadSnapshot(t) {
+    if (!t) return;
+    if (t.isNew) {
+      renderEmptyState();
+      setTimeout(() => $('#input')?.focus({ preventScroll: true }), 40);
+      return;
+    }
+    if (threadSnapshots.has(t.id)) {
       setEmptyState(false);
-      stream.innerHTML = threadSnapshots.get(title);
+      stream.innerHTML = threadSnapshots.get(t.id);
       bindStreamActions();
       scrollStream();
       return;
     }
-    const t = THREADS.find(x => x.title === title);
-    if (!t || t.active) {
+    if (t.id === 't-1') {
       initialStream();
       return;
     }
@@ -953,6 +1037,23 @@
     </div>`;
     bindStreamActions();
     scrollStream();
+  }
+
+  function promoteNewSessionTitle(promptText) {
+    const active = THREADS.find(t => t.active);
+    if (!active) return;
+    const clean = (promptText || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    if (active.isNew) {
+      const shortTitle = clean.length > 36 ? clean.slice(0, 35).trimEnd() + '…' : clean;
+      active.title = shortTitle;
+      active.isNew = false;
+      active.tag = 'chat';
+      active.meta = 'now';
+      $('#threadTitle').textContent = shortTitle;
+    }
+    active.preview = clean.length > 48 ? clean.slice(0, 47).trimEnd() + '…' : clean;
+    if (drawer.dataset.view === 'threads') renderDrawer('threads');
   }
 
   function initialStream() {
@@ -1000,20 +1101,48 @@
 
   function newSession() {
     if (settingsPage.classList.contains('open')) closeSettings();
-    if (voice.open) closeVoice();
-    const curTitle = $('#threadTitle').textContent.trim();
-    if (curTitle && !centerEl.classList.contains('is-empty')) {
-      threadSnapshots.set(curTitle, stream.innerHTML);
+    if (voice.open && !voice.overlay) vmToggleOverlay(true);
+    const curActive = THREADS.find(t => t.active);
+    if (curActive && !centerEl.classList.contains('is-empty')) {
+      threadSnapshots.set(curActive.id, stream.innerHTML);
     }
+    const existingNew = THREADS.find(t => t.isNew);
+    if (existingNew) {
+      if (existingNew.active && centerEl.classList.contains('is-empty')) {
+        setTimeout(() => $('#input')?.focus({ preventScroll: true }), 40);
+        return;
+      }
+      THREADS.forEach(t => { t.active = t.id === existingNew.id; });
+      $('#threadTitle').textContent = existingNew.title;
+      $('#attachments').innerHTML = '';
+      $('#input').value = '';
+      $('#input').style.height = 'auto';
+      syncSendState();
+      renderEmptyState();
+      if (drawer.dataset.view === 'threads') renderDrawer('threads');
+      setTimeout(() => $('#input')?.focus({ preventScroll: true }), 40);
+      return;
+    }
+    THREADS.forEach(t => { t.active = false; });
+    THREADS.unshift({
+      id: 't-' + Date.now(),
+      title: 'New session',
+      meta: 'now',
+      tag: 'new',
+      preview: 'Start typing…',
+      active: true,
+      unread: false,
+      group: 'Today',
+      isNew: true
+    });
     $('#threadTitle').textContent = 'New session';
-    const curModel = store.get('set.activeModel', 'gemma4:27b');
-    $('#headMeta').textContent = `${curModel} · 0% ctx`;
     $('#attachments').innerHTML = '';
     $('#input').value = '';
     $('#input').style.height = 'auto';
     syncSendState();
     renderEmptyState();
-    setTimeout(() => $('#input')?.focus(), 40);
+    if (drawer.dataset.view === 'threads') renderDrawer('threads');
+    setTimeout(() => $('#input')?.focus({ preventScroll: true }), 40);
   }
 
   function clearThread() {
@@ -1025,11 +1154,16 @@
     const value = (text ?? $('#input').value).trim();
     if (!value) return;
     const wasEmpty = Boolean(stream.querySelector('.stream-empty'));
+    const miniBar = $('#vmMiniBar');
     let prevRect = null;
+    let prevMiniRect = null;
     let ghostWord = null;
     let wordRect = null;
     if (wasEmpty && composer) {
       prevRect = composer.getBoundingClientRect();
+      if (miniBar && miniBar.classList.contains('open')) {
+        prevMiniRect = miniBar.getBoundingClientRect();
+      }
       const word = $('#emptyWord');
       if (word) {
         ghostWord = word.cloneNode(true);
@@ -1042,12 +1176,14 @@
     const box = ensureStream();
     if (wasEmpty && prevRect && composer) {
       morphComposerDown(composer, prevRect);
+      if (prevMiniRect && miniBar) morphComposerDown(miniBar, prevMiniRect);
     } else {
       composer.classList.add('is-sending');
       setTimeout(() => composer.classList.remove('is-sending'), 460);
     }
     const chips = $$('.attach-chip', $('#attachments')).map(c => c.textContent.trim().replace(/\s+/g, ' '));
     box.insertAdjacentHTML('beforeend', userMessage(esc(value).replace(/`([^`]+)`/g, '<code>$1</code>'), chips));
+    promoteNewSessionTitle(value);
     $('#input').value = '';
     syncSendState();
     $('#input').style.height = 'auto';
@@ -1092,14 +1228,13 @@
         bindStreamActions();
         scrollStream();
       }
-      const maxCtx = parseInt(String(store.get('set.contextWindow', '32,768')).replace(/,/g, ''), 10) || 32768;
-      const curModel = store.get('set.activeModel', 'gemma4:27b');
-      const pct = Math.min(96, 24 + Math.floor(Math.random() * 12));
-      const used = Math.round((pct / 100) * maxCtx);
-      $('#ctxPct').textContent = pct + '%';
-      $('#headMeta').textContent = `${curModel} · ${pct}% ctx`;
-      $('.runtime-meter-head span:last-child').textContent = `${pct}% · ${used.toLocaleString()} / ${maxCtx.toLocaleString()}`;
-      $('.meter i').style.width = pct + '%';
+      sessionStats.inputTokens += Math.max(12, Math.round(value.length * 1.4));
+      sessionStats.outputTokens += 148;
+      sessionStats.cacheRead += 320;
+      sessionStats.reasoningTokens += store.get('set.reasoningEffort', 'Auto') === 'High' ? 240 : 64;
+      sessionStats.ttftMs = 110 + Math.floor(Math.random() * 65);
+      sessionStats.lastActivity = nowTime();
+      syncContextDisplay(Math.min(96, Math.max(ctxPct + 3, 24 + Math.floor(Math.random() * 12))));
     }, 760);
     setTimeout(() => { box.appendChild(typing); scrollStream(); }, 100);
   }
@@ -1142,6 +1277,7 @@
       if (b.dataset.bound) return;
       b.dataset.bound = '1';
       b.addEventListener('click', () => {
+        if (b.classList.contains('active')) return;
         const block = b.closest('.code-block');
         if (!block) return;
         const view = b.dataset.codeTab;
@@ -1197,6 +1333,41 @@
      ===================================================================== */
   const inspector = $('#inspector');
   let inspTab = 'changes';
+  let changesApproved = false;
+  let ctxPct = 24;
+  const sessionStats = {
+    inputTokens: 1240,
+    outputTokens: 6624,
+    cacheRead: 6120,
+    cacheWrite: 1744,
+    reasoningTokens: 480,
+    ttftMs: 142,
+    voiceSec: 0,
+    startedAt: new Date(Date.now() - 18 * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    lastActivity: 'just now'
+  };
+  setInterval(() => {
+    if (voice.open && !voice.disconnected) {
+      sessionStats.voiceSec += 1;
+      if (inspTab === 'live' && !inspector.classList.contains('is-collapsed')) {
+        const vtEl = $('#statVoiceTime');
+        if (vtEl) vtEl.textContent = sessionStats.voiceSec < 60 ? `${sessionStats.voiceSec}s` : `${Math.floor(sessionStats.voiceSec / 60)}m ${sessionStats.voiceSec % 60}s`;
+      }
+    }
+  }, 1000);
+
+  function syncContextDisplay(pct) {
+    ctxPct = Math.max(0, Math.min(100, pct));
+    const maxCtx = parseInt(String(store.get('set.contextWindow', '32,768')).replace(/,/g, ''), 10) || 32768;
+    const used = Math.round((ctxPct / 100) * maxCtx);
+    const pctEl = $('#ctxPct');
+    if (pctEl) pctEl.textContent = ctxPct + '%';
+    const meter = $('.meter i', runtimePop);
+    const head = $('.runtime-meter-head span:last-child', runtimePop);
+    if (meter) meter.style.width = ctxPct + '%';
+    if (head) head.textContent = `${ctxPct}% · ${used.toLocaleString()} / ${maxCtx.toLocaleString()}`;
+    if (inspTab === 'live') renderInspector('live');
+  }
   const DIFF_FILES = [
     {
       name: 'src/design/tokens.css', plus: 32, minus: 8, lines: [
@@ -1223,7 +1394,11 @@
     void body.offsetWidth;
     body.classList.add('section-in');
     if (tab === 'changes') {
-      body.innerHTML = `
+      body.innerHTML = changesApproved ? `
+        <div class="insp-section">
+          <div class="insp-label"><span>Pending changes</span><b>0 files</b></div>
+          <div class="drawer-empty" style="padding:26px 12px">${icon('check', 'icon icon-16')}<span>All changes applied to workspace.</span><span class="mono">Clean working tree</span></div>
+        </div>` : `
         <div class="insp-section">
           <div class="insp-label"><span>Pending changes</span><b>3 files</b></div>
           ${DIFF_FILES.map(f => `<div class="diff-file">
@@ -1242,52 +1417,66 @@
         <div class="insp-section">
           <div class="insp-label"><span>Safety</span><b>local only</b></div>
           <div style="display:flex;flex-direction:column;gap:5px">
-            <div class="file-row" style="padding:4px 3px">${icon('shield', 'icon icon-12')}<span>No network egress</span></div>
-            <div class="file-row" style="padding:4px 3px">${icon('lock', 'icon icon-12')}<span>Writes sandboxed to ~/slate-ide</span></div>
-            <div class="file-row" style="padding:4px 3px">${icon('terminal', 'icon icon-12')}<span>Shell requires approval</span></div>
+            <div class="info-row" style="padding:4px 3px">${icon('shield', 'icon icon-12')}<span>No network egress</span></div>
+            <div class="info-row" style="padding:4px 3px">${icon('lock', 'icon icon-12')}<span>Writes sandboxed to ~/slate-ide</span></div>
+            <div class="info-row" style="padding:4px 3px">${icon('terminal', 'icon icon-12')}<span>Shell requires approval</span></div>
           </div>
         </div>`;
-    } else if (tab === 'preview') {
-      body.innerHTML = `
-        <div class="insp-section">
-          <div class="insp-label"><span>Live preview</span><b>1440 × 900</b></div>
-          <div style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;background:var(--surface-inset)">
-            <div style="height:26px;display:flex;align-items:center;gap:5px;padding:0 8px;border-bottom:1px solid var(--border-subtle);background:var(--surface-sidebar)">
-              <span style="width:5px;height:5px;border-radius:50%;background:var(--border-strong)"></span>
-              <span style="width:5px;height:5px;border-radius:50%;background:var(--border-strong)"></span>
-              <span style="font:8px var(--font-mono);color:var(--text-faint);margin-left:4px">localhost:5173</span>
-            </div>
-            <div style="padding:30px 18px;display:flex;flex-direction:column;align-items:center;gap:10px;background:var(--surface-canvas)">
-              <div style="width:120px;height:28px;color:var(--ink)">${wordmarkSVG('currentColor')}</div>
-              <span style="font:8px var(--font-mono);color:var(--text-faint)">LOCAL-FIRST WORKSPACE</span>
-              <div style="width:70%;height:26px;border:1px solid var(--border-subtle);border-radius:5px;background:var(--surface-elevated)"></div>
-              <div style="display:flex;gap:4px"><span style="width:40px;height:14px;border-radius:3px;background:var(--surface-hover)"></span><span style="width:40px;height:14px;border-radius:3px;background:var(--surface-hover)"></span></div>
-            </div>
-          </div>
-          <p style="font-size:9.5px;color:var(--text-faint);padding:7px 2px 0;margin:0">Hot-reloaded after tokens.css — 214ms</p>
-        </div>
-        <div class="insp-section">
-          <div class="insp-label"><span>Console</span><b>clean</b></div>
-          <div class="file-row" style="padding:4px 3px">${icon('check', 'icon icon-11')}<span>42 modules transformed</span></div>
-          <div class="file-row" style="padding:4px 3px">${icon('check', 'icon icon-11')}<span>No contrast violations</span></div>
-        </div>`;
+
     } else if (tab === 'live') {
+      const curModel = store.get('set.activeModel', 'gemma4:27b');
+      const maxCtx = parseInt(String(store.get('set.contextWindow', '32,768')).replace(/,/g, ''), 10) || 32768;
+      const usedCtx = Math.round((ctxPct / 100) * maxCtx);
+      const isCloud = /claude|gpt|gemini/i.test(curModel);
+      const provider = isCloud ? 'API · cloud' : `${store.get('set.runtimeProvider', 'Ollama')} · local`;
+      const speedMap = { 'gemma4:27b': '58.4 t/s', 'qwen3-coder': '41.0 t/s', 'llama3.2:3b': '96.1 t/s', 'claude-sonnet-4': '72.0 t/s' };
+      const speed = speedMap[curModel] || '54.0 t/s';
+      const userMsgs = $$('.msg.user', stream).length;
+      const aiMsgs = $$('.msg.assistant', stream).length;
+      const totalMsgs = userMsgs + aiMsgs;
+      const totalTok = sessionStats.inputTokens + sessionStats.outputTokens;
+      const cost = isCloud ? ('$' + ((sessionStats.inputTokens * 0.000003 + sessionStats.outputTokens * 0.000015)).toFixed(4)) : '$0.00';
+      const voiceFmt = sessionStats.voiceSec < 60 ? `${sessionStats.voiceSec}s` : `${Math.floor(sessionStats.voiceSec / 60)}m ${sessionStats.voiceSec % 60}s`;
+      const curSession = $('#threadTitle')?.textContent?.trim() || 'Session';
+      const autoConn = store.get('set.autoConnect', true);
+
       body.innerHTML = `
         <div class="insp-section">
-          <div class="insp-label"><span>Runtime</span><b>connected</b></div>
-          <div class="file-row" style="padding:5px 3px"><span class="live-dot"></span><span>gemma4:27b · local</span><span class="file-size">58.4 t/s</span></div>
-          <div class="file-row" style="padding:5px 3px">${icon('cloud', 'icon icon-12')}<span>Context</span><span class="file-size">7,864 / 32,768</span></div>
-          <div class="meter" style="margin:5px 3px"><i style="width:24%"></i></div>
-          <div class="file-row" style="padding:5px 3px">${icon('branch', 'icon icon-12')}<span>Branch</span><span class="file-size">main · clean</span></div>
+          <div class="insp-label"><span>Runtime</span><b>${autoConn ? 'connected' : 'standby'}</b></div>
+          <div class="info-row" style="padding:5px 3px"><span class="live-dot" style="${autoConn ? '' : 'background:var(--text-faint);animation:none;box-shadow:none'}"></span><span>${esc(curModel)} · ${esc(provider)}</span><span class="file-size">${speed}</span></div>
+          <div class="info-row" style="padding:5px 3px">${icon('cloud', 'icon icon-12')}<span>Context (${ctxPct}%)</span><span class="file-size">${usedCtx.toLocaleString()} / ${maxCtx.toLocaleString()}</span></div>
+          <div class="meter" style="margin:5px 3px 8px"><i style="width:${ctxPct}%"></i></div>
         </div>
         <div class="insp-section">
-          <div class="insp-label"><span>Activity</span><b>live</b></div>
-          <div class="term-body" style="padding:2px 3px;font-size:8.5px;line-height:1.9">
-            <div class="t-dim">12:42:08  tokens.css → normalized</div>
-            <div class="t-dim">12:42:09  theme.ts → parity check ok</div>
-            <div class="t-ok">12:42:09  vite hmr update · 42 modules</div>
-            <div class="t-dim">12:42:11  voice-orb.ts → 60fps</div>
-            <div class="t-p">12:42:12  awaiting approval<span class="t-cursor"></span></div>
+          <div class="insp-label"><span>Session telemetry</span><b>16 metrics</b></div>
+          <div class="stats-grid">
+            <div class="stat-cell"><span class="stat-k">Session</span><span class="stat-v">${esc(curSession)}</span></div>
+            <div class="stat-cell"><span class="stat-k">Provider</span><span class="stat-v is-muted">${esc(provider)}</span></div>
+            <div class="stat-cell"><span class="stat-k">Messages</span><span class="stat-v">${totalMsgs} <span class="muted">(${userMsgs}u / ${aiMsgs}a)</span></span></div>
+            <div class="stat-cell"><span class="stat-k">Total Tokens</span><span class="stat-v">${totalTok.toLocaleString()}</span></div>
+            <div class="stat-cell"><span class="stat-k">Input Tokens</span><span class="stat-v">${sessionStats.inputTokens.toLocaleString()}</span></div>
+            <div class="stat-cell"><span class="stat-k">Output Tokens</span><span class="stat-v">${sessionStats.outputTokens.toLocaleString()}</span></div>
+            <div class="stat-cell"><span class="stat-k">Cache (R / W)</span><span class="stat-v">${sessionStats.cacheRead.toLocaleString()} / ${sessionStats.cacheWrite.toLocaleString()}</span></div>
+            <div class="stat-cell"><span class="stat-k">Reasoning</span><span class="stat-v">${sessionStats.reasoningTokens.toLocaleString()} tok</span></div>
+            <div class="stat-cell"><span class="stat-k">Throughput</span><span class="stat-v">${speed}</span></div>
+            <div class="stat-cell"><span class="stat-k">First Token</span><span class="stat-v">${sessionStats.ttftMs} ms</span></div>
+            <div class="stat-cell"><span class="stat-k">Voice Time</span><span class="stat-v" id="statVoiceTime">${voiceFmt}</span></div>
+            <div class="stat-cell"><span class="stat-k">Est. Cost</span><span class="stat-v">${cost}</span></div>
+            <div class="stat-cell"><span class="stat-k">Working Tree</span><span class="stat-v">${changesApproved ? 'clean' : '3 pending'}</span></div>
+            <div class="stat-cell"><span class="stat-k">Started</span><span class="stat-v is-muted">${esc(sessionStats.startedAt)}</span></div>
+            <div class="stat-cell"><span class="stat-k">Last Activity</span><span class="stat-v is-muted">${esc(sessionStats.lastActivity)}</span></div>
+            <div class="stat-cell"><span class="stat-k">Branch</span><span class="stat-v is-muted">main · local</span></div>
+          </div>
+        </div>
+        <div class="insp-section">
+          <div class="insp-label"><span>Raw messages</span><b>${totalMsgs} entries</b></div>
+          <div class="raw-msg-list">
+            ${$$('.msg', stream).slice(-6).reverse().map((m, idx) => {
+              const role = m.classList.contains('user') ? 'user' : 'assistant';
+              const tok = Math.max(12, Math.round((m.querySelector('.msg-body')?.textContent?.length || 40) / 3.6));
+              const id = (1000 + totalMsgs - idx).toString(36);
+              return `<div class="raw-msg-row"><span>${role} · msg_${id}</span><b>${tok} tok</b></div>`;
+            }).join('')}
           </div>
         </div>
         <div class="insp-section">
@@ -1295,21 +1484,7 @@
           <div style="display:flex;align-items:flex-end;gap:3px;height:46px;padding:4px 3px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--surface-inset)">
             ${[38, 52, 44, 61, 49, 72, 58, 41, 66, 53, 47, 70, 55, 43, 62, 48].map(h => `<i style="flex:1;height:${h}%;background:var(--text-faint);border-radius:1px"></i>`).join('')}
           </div>
-          <div class="insp-label" style="padding-top:6px"><span>36ms</span><b>48ms</b></div>
-        </div>`;
-    } else {
-      body.innerHTML = `
-        <div class="insp-section">
-          <div class="insp-label"><span>Checkpoints</span><b>4 local</b></div>
-          ${[['Checkpoint #4', 'just now', true], ['Checkpoint #3', '12:42', false], ['Checkpoint #2', '11:58', false], ['Checkpoint #1', '11:20', false]].map(([n, t, latest]) => `<div class="checkpoint ${latest ? 'latest' : ''}"><div><div class="cp-title">${n}</div><div class="cp-time">12 files · ${t}</div></div><button class="cp-restore" data-restore-cp="${n}">Restore</button></div>`).join('')}
-        </div>
-        <div class="insp-section">
-          <div class="insp-label"><span>Branch</span><b>main</b></div>
-          <div class="file-row" style="padding:4px 3px">${icon('branch', 'icon icon-12')}<span>main</span><span class="file-size">1 ahead</span></div>
-          <div class="file-row" style="padding:4px 3px">${icon('lock', 'icon icon-12')}<span>origin</span><span class="file-size">local only</span></div>
-        </div>
-        <div class="insp-actions">
-          <button class="btn btn-secondary btn-sm" data-insp-action="checkpoint">${icon('plus', 'icon icon-12')}New checkpoint</button>
+          <div class="insp-label" style="padding-top:6px"><span>36 ms</span><b>48 ms</b></div>
         </div>`;
     }
     bindInspector();
@@ -1318,7 +1493,7 @@
   function bindInspector() {
     $$('[data-insp-action]', inspector).forEach(b => b.addEventListener('click', () => {
       const a = b.dataset.inspAction;
-      if (a === 'approve') openModal({ title: 'Approve 3 file changes?', meta: '12:42 · pending review', body: 'Applies the token normalization to <code>tokens.css</code>, <code>theme.ts</code> and <code>legacy.css</code>. The action is reversible from Checkpoint #4.', confirm: 'Approve & apply', icon: 'check', onConfirm: () => { toast('Changes approved · 3 files applied'); $('#inspBadge').textContent = '0'; $('#inspBadge').classList.add('is-empty'); } });
+      if (a === 'approve') openModal({ title: 'Approve 3 file changes?', meta: '12:42 · pending review', body: 'Applies the token normalization to <code>tokens.css</code>, <code>theme.ts</code> and <code>legacy.css</code>. The action is reversible from Checkpoint #4.', confirm: 'Approve & apply', icon: 'check', onConfirm: () => { changesApproved = true; logAudit('filesystem', 'apply 3 token diffs', 'approved'); $('#inspBadge').textContent = '0'; $('#inspBadge').classList.add('is-empty'); renderInspector('changes'); } });
       if (a === 'diff') openModal({
         title: 'Unified diff',
         meta: '3 files · pending review',
@@ -1337,7 +1512,11 @@
     $$('[data-restore-cp]', inspector).forEach(b => b.addEventListener('click', () => openModal({ title: 'Restore ' + b.dataset.restoreCp + '?', meta: 'This will replace pending changes.', body: 'The checkpoint contains 12 changed files. Unsaved approval state will be discarded.', confirm: 'Restore', icon: 'undo', onConfirm: () => { flashHeadMeta(b.dataset.restoreCp + ' restored'); } })));
   }
 
-  $$('.insp-tab', inspector).forEach(tab => tab.addEventListener('click', () => renderInspector(tab.textContent.trim().toLowerCase())));
+  $$('.insp-tab', inspector).forEach(tab => tab.addEventListener('click', () => {
+    const target = tab.textContent.trim().toLowerCase();
+    if (target === inspTab) return;
+    renderInspector(target);
+  }));
 
   function syncInspToggle() {
     const open = !inspector.classList.contains('is-collapsed');
@@ -1435,9 +1614,17 @@
   $('#filePopBtn').addEventListener('click', e => { e.stopPropagation(); togglePop(filePop); });
   $('#skillPopBtn').addEventListener('click', e => { e.stopPropagation(); togglePop(skillPop); });
   $('#runtimeBtn').addEventListener('click', e => { e.stopPropagation(); togglePop(runtimePop); });
-  $$('.pop-item', composer).forEach(item => item.addEventListener('click', () => {
-    if (item.dataset.insert) { insertToken(item.dataset.insert); item.closest('.pop').classList.remove('open'); }
-  }));
+  [filePop, skillPop].forEach(popEl => {
+    $$('.pop-item', popEl).forEach(item => {
+      item.addEventListener('mouseenter', () => {
+        $$('.pop-item', popEl).forEach(i => i.classList.toggle('selected', i === item));
+      });
+      item.addEventListener('click', () => {
+        $$('.pop-item', popEl).forEach(i => i.classList.toggle('selected', i === item));
+        if (item.dataset.insert) { insertToken(item.dataset.insert); popEl.classList.remove('open'); }
+      });
+    });
+  });
 
   function addAttachment(name) {
     const wrap = $('#attachments');
@@ -1464,6 +1651,7 @@
 
   $$('[data-runtime-model]', runtimePop).forEach(btn => {
     btn.addEventListener('click', () => {
+      if (btn.classList.contains('selected')) { closePops(); return; }
       const model = btn.dataset.runtimeModel;
       const mode = btn.dataset.runtimeMode || 'Think';
       $$('[data-runtime-model]', runtimePop).forEach(b => b.classList.toggle('selected', b === btn));
@@ -1474,7 +1662,6 @@
       const pct = $('#ctxPct')?.textContent || '24%';
       const rtLabel = $('.rt-label', $('#runtimeBtn'));
       if (rtLabel) rtLabel.innerHTML = `${esc(model)} · ${esc(mode)} · <span id="ctxPct">${esc(pct)}</span> ctx`;
-      $('#headMeta').textContent = `${model} · ${pct} ctx`;
       store.set('set.activeModel', model);
       closePops();
     });
@@ -1534,20 +1721,15 @@
 
   const runtimeCompact = $('#runtimeCompact');
   if (runtimeCompact) runtimeCompact.addEventListener('click', () => {
-    const meter = $('.meter i', runtimePop);
-    const head = $('.runtime-meter-head span:last-child', runtimePop);
-    if (meter) meter.style.width = '6%';
-    if (head) head.textContent = '6% · 1,966 / 32,768';
+    syncContextDisplay(6);
+    logAudit('context', 'compact thread → 6%', 'approved');
     runtimeCompact.textContent = 'Compacted';
     runtimeCompact.disabled = true;
     setTimeout(() => { runtimeCompact.textContent = 'Compact thread'; runtimeCompact.disabled = false; }, 1600);
   });
   const runtimeClear = $('#runtimeClear');
   if (runtimeClear) runtimeClear.addEventListener('click', () => {
-    const meter = $('.meter i', runtimePop);
-    const head = $('.runtime-meter-head span:last-child', runtimePop);
-    if (meter) meter.style.width = '0%';
-    if (head) head.textContent = '0% · 0 / 32,768';
+    syncContextDisplay(0);
     closePops();
     clearThread();
   });
@@ -1578,6 +1760,7 @@
       note: 'Profiles stay local on this device.',
       wide: true,
       flush: true,
+      hideCancel: true,
       body: `<div class="set-group" style="margin:0">
         ${profiles.map(p => {
           const isAct = p.id === active;
@@ -1673,36 +1856,58 @@
   document.addEventListener('click', e => {
     const iconBtn = e.target.closest('button');
     if (iconBtn) {
-      const ico = $('svg.icon', iconBtn);
+      const isAlreadySelected = (
+        iconBtn.getAttribute('aria-selected') === 'true' ||
+        iconBtn.classList.contains('selected') ||
+        (iconBtn.classList.contains('active') && iconBtn.getAttribute('role') === 'radio')
+      );
+      if (!isAlreadySelected) {
+        const ico = $('svg.icon', iconBtn);
       if (ico) {
         ico.classList.remove('is-popped');
         void ico.offsetWidth;
         ico.classList.add('is-popped');
         setTimeout(() => ico.classList.remove('is-popped'), 360);
+        }
       }
     }
     if (!e.target.closest('.tb-menu')) closeTbMenus();
   });
   let headMetaTimer = null;
-  function flashHeadMeta(text) {
-    const head = $('#headMeta');
-    if (!head) return;
-    if (!head.dataset.original) head.dataset.original = head.textContent;
-    head.textContent = text;
-    clearTimeout(headMetaTimer);
-    headMetaTimer = setTimeout(() => {
-      if (head.dataset.original) head.textContent = head.dataset.original;
-      delete head.dataset.original;
-    }, 1700);
-  }
+  function flashHeadMeta() {}
 
   const menuActions = {
     new: () => { if (settingsPage.classList.contains('open')) closeSettings(); newSession(); },
+    voice: () => openVoice(),
     palette: openPalette,
+    attach: () => $('#attachBtn')?.click(),
+    clear: () => { if (settingsPage.classList.contains('open')) closeSettings(); clearThread(); },
+    threads: () => selectRail('threads'),
+    history: () => selectRail('history'),
+    files: () => selectRail('files'),
     inspector: () => { if (settingsPage.classList.contains('open')) closeSettings(); toggleInspector(); },
     terminal: () => { if (settingsPage.classList.contains('open')) closeSettings(); toggleTerminal(); },
-    undo: () => flashHeadMeta('Nothing to undo'),
-    redo: () => flashHeadMeta('Nothing to redo'),
+    theme: () => toggleTheme($('.titlebar')),
+    fullscreen: () => $('#expandBtn')?.click(),
+    rename: () => {
+      if (settingsPage.classList.contains('open')) closeSettings();
+      $('#threadTitle')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    },
+    compact: () => $('#runtimeCompact')?.click(),
+    checkpoint: () => {
+      selectRail('history');
+      openModal({
+        title: 'Checkpoint saved',
+        meta: $('#threadTitle')?.textContent || 'Current session',
+        icon: 'check',
+        confirm: 'Done',
+        hideCancel: true,
+        body: 'Saved current workspace state to local checkpoint history.',
+        onConfirm: null
+      });
+    },
+    profiles: openProfiles,
+    audit: openAuditLog,
     settings: () => openSettings()
   };
   $$('[data-menu-action]').forEach(btn => btn.addEventListener('click', () => {
@@ -1718,9 +1923,9 @@
   const termToggle = $('#termToggle');
   function toggleTerminal(force) {
     const expanded = typeof force === 'boolean' ? force : !terminal.classList.contains('expanded');
+    terminal.style.height = '';
     terminal.classList.toggle('expanded', expanded);
     termToggle.textContent = expanded ? 'Collapse' : 'Expand';
-    $('#splitTerm').style.display = expanded ? '' : '';
   }
   $('#termHead').addEventListener('click', e => { if (!e.target.closest('.term-btn')) toggleTerminal(); });
   termToggle.addEventListener('click', e => { e.stopPropagation(); toggleTerminal(); });
@@ -1765,19 +1970,26 @@
       window.addEventListener('pointerup', up);
     });
   }
-  const DRAWER_MIN = 260;
   const DRAWER_MAX = 420;
-  const INSP_MIN = 320;
   const INSP_MAX = 480;
   const CENTER_MIN = 340;
+  function getDrawerMin() {
+    const fs = root.dataset.fontSize || '14px';
+    return fs === '15px' ? 304 : (fs === '13px' ? 272 : 284);
+  }
+  function getInspMin() {
+    const fs = root.dataset.fontSize || '14px';
+    return fs === '15px' ? 360 : (fs === '13px' ? 328 : 344);
+  }
 
   dragSplitter($('#splitDrawer'), e => {
+    const dMin = getDrawerMin();
     const main = $('.main');
     const left = main.getBoundingClientRect().left;
     const mainW = main.clientWidth;
     const inspW = inspector.classList.contains('is-collapsed') ? 0 : inspector.offsetWidth;
-    const max = Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, mainW - inspW - CENTER_MIN));
-    const w = Math.max(DRAWER_MIN, Math.min(max, e.clientX - left));
+    const max = Math.max(dMin, Math.min(DRAWER_MAX, mainW - inspW - CENTER_MIN));
+    const w = Math.max(dMin, Math.min(max, e.clientX - left));
     drawer.dataset.prefW = String(w);
     drawer.style.setProperty('--drawer-w', w + 'px');
     drawer.classList.remove('is-collapsed');
@@ -1788,12 +2000,13 @@
   });
 
   dragSplitter($('#splitInsp'), e => {
+    const iMin = getInspMin();
     const main = $('.main');
     const right = main.getBoundingClientRect().right;
     const mainW = main.clientWidth;
     const drawerW = drawer.classList.contains('is-collapsed') ? 0 : drawer.offsetWidth;
-    const max = Math.max(INSP_MIN, Math.min(INSP_MAX, mainW - drawerW - CENTER_MIN));
-    const w = Math.max(INSP_MIN, Math.min(max, right - e.clientX));
+    const max = Math.max(iMin, Math.min(INSP_MAX, mainW - drawerW - CENTER_MIN));
+    const w = Math.max(iMin, Math.min(max, right - e.clientX));
     inspector.dataset.prefW = String(w);
     inspector.style.setProperty('--insp-w', w + 'px');
     inspector.classList.remove('is-collapsed');
@@ -1805,11 +2018,18 @@
   });
 
   dragSplitter($('#splitTerm'), e => {
+    if (!terminal.classList.contains('expanded')) return;
     const bottom = $('.workspace').getBoundingClientRect().bottom;
-    const h = Math.max(36, Math.min(340, bottom - e.clientY));
+    const rawH = bottom - e.clientY;
+    if (rawH < 56) {
+      terminal.style.height = '';
+      terminal.classList.remove('expanded');
+      termToggle.textContent = 'Expand';
+      return;
+    }
+    const h = Math.max(70, Math.min(340, rawH));
     terminal.style.height = h + 'px';
-    terminal.classList.toggle('expanded', h > 70);
-    termToggle.textContent = h > 70 ? 'Collapse' : 'Expand';
+    termToggle.textContent = 'Collapse';
   }, terminal);
   $('#splitTerm').addEventListener('dblclick', () => {
     terminal.style.height = '';
@@ -1818,18 +2038,20 @@
   });
 
   function clampPanels() {
+    const dMin = getDrawerMin();
+    const iMin = getInspMin();
     const main = $('.main');
     if (!main) return;
     const mainW = main.clientWidth;
     const dCollapsed = drawer.classList.contains('is-collapsed');
     let iCollapsed = inspector.classList.contains('is-collapsed');
-    if (!dCollapsed && !iCollapsed && mainW < DRAWER_MIN + INSP_MIN + CENTER_MIN) {
+    if (!dCollapsed && !iCollapsed && mainW < dMin + iMin + CENTER_MIN) {
       inspector.classList.add('is-collapsed');
       iCollapsed = true;
       syncInspToggle();
     }
-    const dBase = dCollapsed ? 0 : Math.max(DRAWER_MIN, parseFloat(drawer.dataset.prefW) || drawer.offsetWidth);
-    const iBase = iCollapsed ? 0 : Math.max(INSP_MIN, parseFloat(inspector.dataset.prefW) || inspector.offsetWidth);
+    const dBase = dCollapsed ? 0 : Math.max(dMin, parseFloat(drawer.dataset.prefW) || drawer.offsetWidth);
+    const iBase = iCollapsed ? 0 : Math.max(iMin, parseFloat(inspector.dataset.prefW) || inspector.offsetWidth);
     const avail = Math.max(0, mainW - CENTER_MIN);
     if (dBase + iBase <= avail || dBase + iBase === 0) {
       if (!dCollapsed && drawer.dataset.prefW) drawer.style.setProperty('--drawer-w', Math.min(DRAWER_MAX, dBase) + 'px');
@@ -1837,12 +2059,12 @@
       return;
     }
     if (!dCollapsed) {
-      const dMax = Math.max(DRAWER_MIN, avail - (iCollapsed ? 0 : INSP_MIN));
-      drawer.style.setProperty('--drawer-w', Math.max(DRAWER_MIN, Math.min(dBase, dMax)) + 'px');
+      const dMax = Math.max(dMin, avail - (iCollapsed ? 0 : iMin));
+      drawer.style.setProperty('--drawer-w', Math.max(dMin, Math.min(dBase, dMax)) + 'px');
     }
     if (!iCollapsed) {
-      const iMax = Math.max(INSP_MIN, avail - (dCollapsed ? 0 : DRAWER_MIN));
-      inspector.style.setProperty('--insp-w', Math.max(INSP_MIN, Math.min(iBase, iMax)) + 'px');
+      const iMax = Math.max(iMin, avail - (dCollapsed ? 0 : dMin));
+      inspector.style.setProperty('--insp-w', Math.max(iMin, Math.min(iBase, iMax)) + 'px');
     }
   }
 
@@ -1873,7 +2095,7 @@
 
   function selectRail(view) {
     if (settingsPage.classList.contains('open')) closeSettings();
-    if (voice.open) closeVoice();
+    if (voice.open && !voice.overlay) vmToggleOverlay(true);
     drawer.classList.remove('is-collapsed');
     railBtns.forEach(b => b.classList.toggle('active', b.dataset.view === view));
     renderDrawer(view);
@@ -1911,7 +2133,7 @@
 
   function openPalette() {
     closePops();
-    if (voice.open) closeVoice();
+    if (voice.open && !voice.overlay) vmToggleOverlay(true);
     palette.classList.add('open');
     scrim.classList.add('on');
     palInput.value = '';
@@ -1942,7 +2164,7 @@
      ===================================================================== */
   const modalWrap = $('#modalWrap');
   let modalConfirm = null;
-  function openModal({ title, meta = '', body = '', confirm = 'Confirm', note = 'Esc to cancel', icon: ico = 'alert', wide = false, flush = false, onConfirm = null }) {
+  function openModal({ title, meta = '', body = '', confirm = 'Confirm', note = 'Esc to cancel', icon: ico = 'alert', wide = false, flush = false, hideCancel = false, danger = false, onConfirm = null }) {
     $('#modalTitle').textContent = title;
     $('#modalMeta').textContent = meta;
     const modalEl = $('#modal');
@@ -1952,7 +2174,11 @@
       bodyEl.classList.toggle('is-flush', Boolean(flush));
       bodyEl.innerHTML = body;
     }
-    $('#modalConfirm').textContent = confirm;
+    $('#modalCancel').hidden = Boolean(hideCancel);
+    const mc = $('#modalConfirm');
+    mc.textContent = confirm;
+    mc.classList.toggle('btn-danger', Boolean(danger));
+    mc.classList.toggle('btn-primary', !danger);
     $('#modalNote').textContent = note;
     $('.modal-ico').innerHTML = icon(ico, 'icon icon-16');
     modalConfirm = onConfirm;
@@ -1966,7 +2192,9 @@
     if (!palette.classList.contains('open')) scrim.classList.remove('on');
   }
   $('#modalCancel').addEventListener('click', closeModal);
+  $('#modalClose').addEventListener('click', closeModal);
   $('#modalConfirm').addEventListener('click', () => { const fn = modalConfirm; closeModal(); if (fn) fn(); });
+  modalWrap.addEventListener('click', e => { if (e.target === modalWrap) closeModal(); });
   scrim.addEventListener('click', () => { closePalette(); closeModal(); });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
@@ -1991,6 +2219,7 @@
   const voice = {
     open: false,
     overlay: false,
+    threadId: null,
     state: 'idle',              // idle | listening | thinking | talking
     style: store.get('voiceStyle', 'orb'),
     micMuted: false,
@@ -2021,18 +2250,51 @@
   function appendVoiceTurn(role, text) {
     const clean = (text || '').trim();
     if (!clean) return;
-    if (stream.querySelector('.stream-empty')) {
-      setEmptyState(false);
-      stream.innerHTML = '<div class="stream-inner"></div>';
+    const msgHtml = role === 'user'
+      ? userMessage(esc(clean), ['voice'])
+      : assistantMessage(`<p>${esc(clean)}</p>`, 'voice');
+    const curActive = THREADS.find(t => t.active);
+    const targetId = voice.threadId || curActive?.id;
+    if (!targetId || (curActive && curActive.id === targetId)) {
+      if (stream.querySelector('.stream-empty')) {
+        setEmptyState(false);
+        stream.innerHTML = '<div class="stream-inner"></div>';
+      }
+      const box = ensureStream();
+      box.insertAdjacentHTML('beforeend', msgHtml);
+      if (role === 'user') promoteNewSessionTitle(clean);
+      bindStreamActions();
+      scrollStream();
+      return;
     }
-    const box = ensureStream();
-    if (role === 'user') {
-      box.insertAdjacentHTML('beforeend', userMessage(esc(clean), ['voice']));
-    } else {
-      box.insertAdjacentHTML('beforeend', assistantMessage(`<p>${esc(clean)}</p>`, 'voice'));
+    // User switched to a different chat: append only to the originating thread's snapshot
+    const targetThread = THREADS.find(t => t.id === targetId);
+    let snapHtml = threadSnapshots.get(targetId);
+    if (!snapHtml) {
+      if (targetThread && !targetThread.isNew && targetThread.id !== 't-1') {
+        snapHtml = `<div class="stream-inner">${userMessage(esc(targetThread.preview.replace(/…$/, '.')))}${assistantMessage(`<p>Loaded local session <strong>${esc(targetThread.title)}</strong> (<code>${esc(targetThread.tag)}</code>). All context and diffs are synced locally.</p>`, targetThread.meta)}</div>`;
+      } else {
+        snapHtml = '<div class="stream-inner"></div>';
+      }
     }
-    bindStreamActions();
-    scrollStream();
+    const tmp = document.createElement('div');
+    tmp.innerHTML = snapHtml;
+    let inner = $('.stream-inner', tmp);
+    if (!inner) {
+      tmp.innerHTML = '<div class="stream-inner"></div>';
+      inner = $('.stream-inner', tmp);
+    }
+    inner.insertAdjacentHTML('beforeend', msgHtml);
+    threadSnapshots.set(targetId, tmp.innerHTML);
+    if (targetThread) {
+      if (role === 'user' && targetThread.isNew) {
+        targetThread.title = clean.length > 36 ? clean.slice(0, 35).trimEnd() + '…' : clean;
+        targetThread.isNew = false;
+        targetThread.tag = 'voice';
+      }
+      targetThread.preview = clean.length > 48 ? clean.slice(0, 47).trimEnd() + '…' : clean;
+      if (drawer.dataset.view === 'threads') renderDrawer('threads');
+    }
   }
 
   function vmStartSpeechRec() {
@@ -2109,9 +2371,12 @@
 
   function vmCaption(text, isError = false) {
     const el = $('#vmStatusCaption');
-    if (!el) return;
-    el.textContent = text;
-    el.classList.toggle('is-error', Boolean(isError));
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('is-error', Boolean(isError));
+    }
+    const miniCap = $('#vmMiniCap');
+    if (miniCap) miniCap.textContent = text;
   }
 
   function vmSyncUI() {
@@ -2151,11 +2416,18 @@
     if (micLabel) micLabel.textContent = voice.micMuted ? 'Unmute' : 'Mute';
     vmSetIcon(micIcon, voice.micMuted ? 'i-mic-off' : 'i-mic');
     if (shareBtn) shareBtn.classList.toggle('vm-btn-active', voice.sharing);
+    const miniState = $('#vmMiniState');
+    if (miniState) miniState.textContent = heading.textContent;
+    const miniMute = $('#vmMiniMute');
+    if (miniMute) {
+      miniMute.classList.toggle('is-muted', voice.micMuted);
+      miniMute.innerHTML = `<svg class="icon icon-13"><use href="#${voice.micMuted ? 'i-mic-off' : 'i-mic'}"/></svg>`;
+    }
     const overlayBtn = $('#vmOverlayBtn');
     if (overlayBtn) {
       overlayBtn.classList.toggle('vm-btn-active', voice.overlay);
       overlayBtn.setAttribute('aria-pressed', String(voice.overlay));
-      overlayBtn.title = voice.overlay ? 'Expand voice stage (O)' : 'Overlay mode (O)';
+      overlayBtn.title = voice.overlay ? 'Expand voice stage (O)' : 'Minimize to equalizer (O)';
       vmSetIcon($('.icon-slot', overlayBtn), voice.overlay ? 'i-expand' : 'i-minimize');
     }
   }
@@ -2384,32 +2656,77 @@
       : (voice.state === 'listening' ? 'Microphone live — speak naturally.' : 'Microphone will reopen when Slate finishes.'));
   }
 
-  function vmToggleShare() {
-    voice.sharing = !voice.sharing;
+  let vmShareStream = null;
+  function vmStopShare() {
+    if (vmShareStream) {
+      vmShareStream.getTracks().forEach(t => t.stop());
+      vmShareStream = null;
+    }
+    voice.sharing = false;
     vmSyncUI();
-    vmCaption(voice.sharing
-      ? 'Sharing workspace screen context with the voice session.'
-      : 'Screen share stopped.');
+    vmCaption('Screen share stopped.');
+  }
+
+  function vmToggleShare() {
+    if (voice.sharing) {
+      vmStopShare();
+      return;
+    }
+    openModal({
+      title: 'Share your screen with Slate',
+      meta: 'Live visual context for voice mode',
+      icon: 'monitor',
+      confirm: 'Start screen share',
+      note: 'You can stop sharing anytime.',
+      body: `<div style="display:flex;flex-direction:column;gap:8px">
+        <p style="margin:0"><strong>What you can share:</strong> Choose a single browser tab, an application window (like your editor), or your entire screen.</p>
+        <p style="margin:0"><strong>How to share:</strong> Click <em>Start screen share</em> below, pick the source in your browser prompt, and speak normally—Slate will see what is on screen. Click <em>Screen share</em> again anytime to stop.</p>
+      </div>`,
+      onConfirm: async () => {
+        if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+          try {
+            vmShareStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+            const track = vmShareStream.getVideoTracks()[0];
+            if (track) track.addEventListener('ended', vmStopShare);
+            voice.sharing = true;
+            vmSyncUI();
+            vmCaption('Screen share active — Slate can see your shared screen.');
+            return;
+          } catch {
+            // user cancelled or unavailable
+          }
+        }
+        voice.sharing = true;
+        vmSyncUI();
+        vmCaption('Sharing workspace screen context with the voice session.');
+      }
+    });
   }
 
   function vmToggleOverlay(force) {
     voice.overlay = typeof force === 'boolean' ? force : !voice.overlay;
-    const shell = $('.vm-shell', voiceStage);
-    voiceStage.classList.toggle('is-overlay', voice.overlay);
-    if (!voice.overlay && shell) {
-      shell.style.left = '';
-      shell.style.top = '';
-      shell.style.right = '';
-      shell.style.bottom = '';
+    const miniBar = $('#vmMiniBar');
+    if (voice.overlay) {
+      voiceStage.classList.remove('open');
+      voiceStage.setAttribute('aria-hidden', 'true');
+      if (miniBar) {
+        miniBar.classList.add('open');
+        miniBar.setAttribute('aria-hidden', 'false');
+      }
+    } else {
+      if (miniBar) {
+        miniBar.classList.remove('open');
+        miniBar.setAttribute('aria-hidden', 'true');
+      }
+      voiceStage.classList.add('open');
+      voiceStage.setAttribute('aria-hidden', 'false');
+      requestAnimationFrame(() => {
+        vmResizeCanvas();
+        vmInitPositions();
+        voiceStage.focus({ preventScroll: true });
+      });
     }
     vmSyncUI();
-    requestAnimationFrame(() => {
-      vmResizeCanvas();
-      vmInitPositions();
-    });
-    setTimeout(() => {
-      if (voice.open) vmResizeCanvas();
-    }, 340);
   }
 
   (function initVoiceOverlayDrag() {
@@ -2982,6 +3299,7 @@
     closeModal();
     if (settingsPage.classList.contains('open')) closeSettings();
     voice.open = true;
+    voice.threadId = THREADS.find(t => t.active)?.id || null;
     voice.overlay = Boolean(store.get('set.voiceOverlayDefault', false));
     voiceStage.classList.toggle('is-overlay', voice.overlay);
     const vShell = $('.vm-shell', voiceStage);
@@ -2996,8 +3314,16 @@
     voice.micMuted = false;
     voice.autoTurns = 0;
     vmLastFrame = 0;
-    voiceStage.classList.add('open');
-    voiceStage.setAttribute('aria-hidden', 'false');
+    const miniBar = $('#vmMiniBar');
+    if (voice.overlay) {
+      voiceStage.classList.remove('open');
+      voiceStage.setAttribute('aria-hidden', 'true');
+      if (miniBar) { miniBar.classList.add('open'); miniBar.setAttribute('aria-hidden', 'false'); }
+    } else {
+      if (miniBar) { miniBar.classList.remove('open'); miniBar.setAttribute('aria-hidden', 'true'); }
+      voiceStage.classList.add('open');
+      voiceStage.setAttribute('aria-hidden', 'false');
+    }
     const railVoice = $('#railVoice');
     if (railVoice) railVoice.classList.add('active');
     $('#vmCanvasWrap').style.display = 'flex';
@@ -3031,14 +3357,19 @@
     voice.state = 'idle';
     voiceStage.classList.remove('open');
     voiceStage.setAttribute('aria-hidden', 'true');
+    const miniBar = $('#vmMiniBar');
+    if (miniBar) { miniBar.classList.remove('open'); miniBar.setAttribute('aria-hidden', 'true'); }
+    if (voice.sharing) vmStopShare();
     const railVoice = $('#railVoice');
     if (railVoice) railVoice.classList.remove('active');
     vmLastFrame = 0;
   }
 
-  $('#voiceExit').addEventListener('click', closeVoice);
   $('#vmOverlayBtn').addEventListener('click', () => vmToggleOverlay());
-  $('#vmDisconnectBtn').addEventListener('click', vmDisconnect);
+  $('#vmDisconnectBtn').addEventListener('click', closeVoice);
+  $('#vmMiniMute')?.addEventListener('click', vmToggleMicMute);
+  $('#vmMiniExpand')?.addEventListener('click', () => vmToggleOverlay(false));
+  $('#vmMiniDc')?.addEventListener('click', closeVoice);
   $('#vmReconnect').addEventListener('click', vmReconnect);
   $('#vmMicBtn').addEventListener('click', vmToggleMicMute);
   $('#vmShareBtn').addEventListener('click', vmToggleShare);
@@ -3114,24 +3445,68 @@
   const saveProviders = list => store.set('set.apiProviders', list);
   const maskSecret = value => '••••••••••••' + String(value).trim().slice(-4);
 
+  const DEFAULT_SKILLS = [
+    { id: 'review', name: '/review', desc: 'Review the current diff', scope: 'project', prompt: 'Inspect staged changes and report regressions or contrast issues.', on: true },
+    { id: 'refactor', name: '/refactor', desc: 'Restructure without behavior change', scope: 'project', prompt: 'Simplify structure while keeping external behavior identical.', on: true },
+    { id: 'tokens', name: '/tokens', desc: 'Normalize the design tokens', scope: 'global', prompt: 'Align CSS custom properties with the 5-step monochrome ramp.', on: true },
+    { id: 'test', name: '/test', desc: 'Run and repair the test suite', scope: 'global', prompt: 'Execute tests and fix failing assertions.', on: true }
+  ];
+  function getSkills() {
+    return store.get('set.skillsList', DEFAULT_SKILLS);
+  }
+  function saveSkills(list) {
+    store.set('set.skillsList', list);
+    syncSkillPop();
+  }
+  function syncSkillPop() {
+    const active = getSkills().filter(s => s.on !== false);
+    const countEl = $('.pop-count', skillPop);
+    const listEl = $('.pop-list', skillPop);
+    if (countEl) countEl.textContent = `${active.length} ${active.length === 1 ? 'skill' : 'skills'}`;
+    if (!listEl) return;
+    listEl.innerHTML = active.length
+      ? active.map((s, i) => `<button class="pop-item ${i === 0 ? 'selected' : ''}" data-insert="${esc(s.name)}"><span class="pop-slash">${esc(s.name)}</span><span class="pop-d">${esc(s.desc)}</span></button>`).join('')
+      : `<div class="palette-empty" style="padding:14px">No enabled skills. Enable or add skills in Settings.</div>`;
+    $$('.pop-item', skillPop).forEach(item => {
+      item.addEventListener('mouseenter', () => {
+        $$('.pop-item', skillPop).forEach(i => i.classList.toggle('selected', i === item));
+      });
+      item.addEventListener('click', () => {
+        $$('.pop-item', skillPop).forEach(i => i.classList.toggle('selected', i === item));
+        if (item.dataset.insert) { insertToken(item.dataset.insert); skillPop.classList.remove('open'); }
+      });
+    });
+  }
+
   const DEFAULT_EXTS = [
-    { id: 'filesystem', icon: 'terminal', name: 'Filesystem MCP', desc: 'Read and write scoped workspace files.', on: true },
-    { id: 'browser', icon: 'eye', name: 'Browser MCP', desc: 'Drive the local Chromium preview.', on: true },
-    { id: 'git', icon: 'branch', name: 'Git tools', desc: 'Diff, branch and checkpoint from chat.', on: true },
-    { id: 'ollama', icon: 'cloud', name: 'Ollama bridge', desc: 'Expose local models to extensions.', on: true },
-    { id: 'voice', icon: 'mic', name: 'Voice input', desc: 'Push-to-talk dictation for the composer.', on: false },
-    { id: 'commands', icon: 'code', name: 'Custom commands', desc: 'User-defined /slash commands.', on: false }
+    { id: 'filesystem', icon: 'terminal', name: '@slate/fs-mcp', source: 'mcp', target: 'stdio://fs-server', desc: 'Read and write scoped workspace files.', on: true },
+    { id: 'browser', icon: 'eye', name: '@slate/browser', source: 'mcp', target: 'stdio://playwright-mcp', desc: 'Drive the local Chromium preview.', on: true },
+    { id: 'git', icon: 'branch', name: 'slate-git-hooks', source: 'npm', target: '^1.4.0', desc: 'Diff, branch and checkpoint hooks from chat.', on: true },
+    { id: 'ollama', icon: 'cloud', name: 'slate-ollama', source: 'npm', target: '^0.9.2', desc: 'Expose local Ollama models and embeddings.', on: true },
+    { id: 'voice', icon: 'mic', name: 'slate-voice-stage', source: 'local', target: '.slate/plugins/voice.ts', desc: 'Live microphone & equalizer in composer.', on: true },
+    { id: 'commands', icon: 'code', name: 'slate-slash-hooks', source: 'local', target: '.slate/plugins/commands.ts', desc: 'User-defined /slash command hooks.', on: false }
   ];
   function getExtensions() {
+    const list = store.get('set.pluginsList', null);
+    if (Array.isArray(list)) {
+      return list.map(x => ({ ...x, on: store.get('set.ext.' + x.id, x.on) }));
+    }
     const custom = store.get('set.customExtensions', []);
     return DEFAULT_EXTS.concat(custom).map(x => ({ ...x, on: store.get('set.ext.' + x.id, x.on) }));
   }
+  function saveExtensions(list) {
+    store.set('set.pluginsList', list);
+  }
   function addExtension(ext) {
-    const custom = store.get('set.customExtensions', []);
-    if ([...DEFAULT_EXTS, ...custom].some(x => x.id === ext.id)) return false;
-    custom.push(ext);
-    store.set('set.customExtensions', custom);
+    const list = getExtensions();
+    if (list.some(x => x.id === ext.id)) return false;
+    list.push(ext);
+    saveExtensions(list);
     return true;
+  }
+  function removeExtension(id) {
+    const list = getExtensions().filter(x => x.id !== id);
+    saveExtensions(list);
   }
 
   function wireKeySettings() {
@@ -3193,51 +3568,71 @@
   }
 
   function wireExtensionSettings() {
-    const install = $('#extInstall');
-    if (install) install.addEventListener('click', () => {
-      const packs = [
-        { id: 'yaml', icon: 'file', name: 'YAML toolkit', desc: 'Lint and transform workspace YAML.' },
-        { id: 'playwright', icon: 'eye', name: 'Playwright runner', desc: 'Scripted browser checks for local pages.' },
-        { id: 'shellcheck', icon: 'terminal', name: 'Shell lint', desc: 'Static analysis for shell scripts.' }
-      ];
-      openModal({
-        title: 'Extension marketplace',
-        meta: 'Community packs · installed locally',
-        icon: 'plus',
-        confirm: 'Close',
-        note: 'Extensions run with the permissions you grant.',
-        body: `<div class="ext-grid">${packs.map(p => `<div class="ext-card">
-          <div class="ext-top"><span class="ext-ico">${icon(p.icon, 'icon icon-14')}</span><span class="ext-name">${p.name}</span><button class="btn btn-secondary btn-sm" data-add-ext="${p.id}">Add</button></div>
-          <div class="ext-desc">${p.desc}</div>
-        </div>`).join('')}</div>`,
-        onConfirm: null
+    $$('[data-skill-toggle]', settingsContent).forEach(t => {
+      t.addEventListener('click', () => {
+        const id = t.dataset.skillToggle;
+        const list = getSkills().map(s => s.id === id ? { ...s, on: !s.on } : s);
+        saveSkills(list);
+        const cur = list.find(s => s.id === id);
+        t.classList.toggle('on', Boolean(cur?.on));
+        t.setAttribute('aria-checked', String(Boolean(cur?.on)));
       });
-      $$('[data-add-ext]', $('#modalBody')).forEach(b => b.addEventListener('click', () => {
-        const p = packs.find(x => x.id === b.dataset.addExt);
-        addExtension({ id: p.id, icon: p.icon, name: p.name, desc: p.desc, on: true });
-        closeModal();
-        renderSettings('extensions');
-      }));
     });
 
-    const load = $('#extLoadFolder');
-    if (load) load.addEventListener('click', () => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.webkitdirectory = true;
-      picker.style.display = 'none';
-      picker.addEventListener('change', () => {
-        const file = picker.files && picker.files[0];
-        if (!file) return;
-        const folder = (file.webkitRelativePath || file.name).split('/')[0] || 'Local extension';
-        const id = 'local-' + folder.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        addExtension({ id, icon: 'folder', name: folder, desc: 'Loaded from disk · developer mode.', on: true });
-        renderSettings('extensions');
+    const loadPluginBtn = $('#loadPluginFileBtn', settingsContent);
+    if (loadPluginBtn) {
+      loadPluginBtn.addEventListener('click', () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = '.ts,.js,.mjs,.json';
+        picker.style.display = 'none';
+        picker.addEventListener('change', () => {
+          const f = picker.files && picker.files[0];
+          if (!f) return;
+          const base = f.name.replace(/\.(ts|js|mjs|json)$/i, '');
+          const id = base.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          addExtension({ id, icon: 'code', name: base, source: 'local', target: `.slate/plugins/${f.name}`, desc: 'Loaded from local plugin file.', on: true });
+          renderSettings('extensions');
+        });
+        document.body.appendChild(picker);
+        picker.click();
+        setTimeout(() => picker.remove(), 1000);
       });
-      document.body.appendChild(picker);
-      picker.click();
-      setTimeout(() => picker.remove(), 1000);
-    });
+    }
+
+
+    const loadSkillBtn = $('#loadSkillFileBtn', settingsContent);
+    if (loadSkillBtn) {
+      loadSkillBtn.addEventListener('click', () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = '.md,.txt';
+        picker.style.display = 'none';
+        picker.addEventListener('change', () => {
+          const f = picker.files && picker.files[0];
+          if (!f) return;
+          const base = f.name.replace(/\.(md|txt)$/i, '').replace(/^skill$/i, 'custom-skill');
+          const id = base.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const name = '/' + id;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const text = String(reader.result || '').trim();
+            const firstLine = text.split(/\r?\n/).find(l => l.trim() && !l.startsWith('---')) || 'Loaded from local file';
+            const list = getSkills().slice();
+            if (!list.some(s => s.id === id)) {
+              list.push({ id, name, desc: firstLine.replace(/^#+\s*/, '').slice(0, 64), scope: 'project', prompt: text || firstLine, on: true });
+              saveSkills(list);
+              renderSettings('extensions');
+            }
+          };
+          reader.readAsText(f);
+        });
+        document.body.appendChild(picker);
+        picker.click();
+        setTimeout(() => picker.remove(), 1000);
+      });
+    }
+
   }
 
   function openAuditLog() {
@@ -3261,7 +3656,6 @@
       applyPreference(s.dataset.setting, s.value);
       if (s.dataset.setting === 'activeModel') {
         const pct = $('#ctxPct')?.textContent || '24%';
-        $('#headMeta').textContent = s.value + ' · ' + pct + ' ctx';
         const rtLabel = $('.rt-label', $('#runtimeBtn'));
         if (rtLabel) rtLabel.innerHTML = `${esc(s.value)} · Think · <span id="ctxPct">${esc(pct)}</span> ctx`;
         logAudit('runtime', `model → ${s.value}`, 'approved');
@@ -3285,8 +3679,9 @@
     if (epInput) epInput.addEventListener('change', () => store.set('set.endpoint', epInput.value.trim()));
     $$('[data-theme-pick]', settingsContent).forEach(card => {
       card.addEventListener('click', () => {
+        if (card.classList.contains('active')) return;
         const next = card.dataset.themePick;
-        if (root.dataset.theme !== next) toggleTheme();
+        if (root.dataset.theme !== next) toggleTheme(card);
         $$('[data-theme-pick]', settingsContent).forEach(c => {
           const on = c === card;
           c.classList.toggle('active', on);
@@ -3320,6 +3715,7 @@
     });
     $$('[data-voice-style-pick]', settingsContent).forEach(card => {
       card.addEventListener('click', () => {
+        if (card.classList.contains('active')) return;
         const val = card.dataset.voiceStylePick;
         voice.style = val;
         store.set('voiceStyle', val);
@@ -3333,9 +3729,12 @@
     });
     $$('[data-density-pick]', settingsContent).forEach(card => {
       card.addEventListener('click', () => {
+        if (card.classList.contains('active')) return;
         const val = card.dataset.densityPick;
+        root.classList.add('is-density-morphing');
         store.set('set.density', val);
         applyPreference('density', val);
+        setTimeout(() => root.classList.remove('is-density-morphing'), 460);
         $$('[data-density-pick]', settingsContent).forEach(c => {
           const on = c === card;
           c.classList.toggle('active', on);
@@ -3348,6 +3747,24 @@
     if (rootInput) rootInput.addEventListener('change', () => {
       store.set('set.allowedRoot', rootInput.value.trim() || '~/slate-ide');
       logAudit('safety', `allowed root → ${store.get('set.allowedRoot', '~/slate-ide')}`, 'approved');
+    });
+    $$('[data-pick-local-model]', settingsContent).forEach(btn => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.pickLocalModel;
+        store.set('set.activeModel', m);
+        const pct = $('#ctxPct')?.textContent || '24%';
+        const rtLabel = $('.rt-label', $('#runtimeBtn'));
+        if (rtLabel) rtLabel.innerHTML = `${esc(m)} · Think · <span id="ctxPct">${esc(pct)}</span> ctx`;
+        renderSettings('models');
+      });
+    });
+    const pullBtn = $('#setPullModel', settingsContent);
+    if (pullBtn) pullBtn.addEventListener('click', () => {
+      pullBtn.disabled = true;
+      pullBtn.innerHTML = `${icon('download', 'icon icon-12')}Pulling…`;
+      setTimeout(() => {
+        pullBtn.innerHTML = `${icon('check', 'icon icon-12')}Up to date`;
+      }, 900);
     });
     const epTest = $('#setTestEndpoint', settingsContent);
     if (epTest) epTest.addEventListener('click', async () => {
@@ -3479,46 +3896,8 @@
               </div>
             </div>`;
           })()}
-          <div class="set-row density-row">
-            <div class="set-info">
-              <div class="set-name">Base font size</div>
-              <div class="set-desc">Scales chat messages, composer, and panels together.</div>
-            </div>
-            <div class="preview-grid-3" role="radiogroup" aria-label="Base font size">
-              ${[['13 px', 'Compact', '13px'], ['14 px', 'Default', '14px'], ['15 px', 'Large', '15px']].map(([val, sub, px]) => {
-                const act = curFont === val;
-                return `<button type="button" class="density-card ${act ? 'active' : ''}" data-fontsize-pick="${val}" role="radio" aria-checked="${act}">
-                  <div class="font-preview" aria-hidden="true"><b style="font-size:${px}">Aa</b><span>${px}</span></div>
-                  <div class="dp-meta">
-                    <div><div class="dp-title">${val}</div><div class="dp-sub">${sub}</div></div>
-                    <span class="dp-check">${icon('check', 'icon icon-10')}</span>
-                  </div>
-                </button>`;
-              }).join('')}
-            </div>
-          </div>
-          <div class="set-row density-row">
-            <div class="set-info">
-              <div class="set-name">Sent message alignment</div>
-              <div class="set-desc">Choose where your sent messages appear in the conversation.</div>
-            </div>
-            <div class="preview-grid-2" role="radiogroup" aria-label="Sent message alignment">
-              ${[['Right', 'Chat bubbles on right', true], ['Left', 'Aligned with replies', false]].map(([val, sub, isRight]) => {
-                const act = curAlign === val.toLowerCase();
-                return `<button type="button" class="density-card ${act ? 'active' : ''}" data-align-pick="${val}" role="radio" aria-checked="${act}">
-                  <div class="density-preview is-comfortable" aria-hidden="true">
-                    <div class="dp-row"><span class="dp-dot"></span><span class="dp-bar" style="width:66%"></span></div>
-                    <div class="dp-row ${isRight ? 'is-right' : ''}"><span class="dp-bar is-accent" style="width:52%"></span>${isRight ? '<span class="dp-dot"></span>' : ''}</div>
-                    <div class="dp-row"><span class="dp-dot"></span><span class="dp-bar" style="width:58%"></span></div>
-                  </div>
-                  <div class="dp-meta">
-                    <div><div class="dp-title">${val}</div><div class="dp-sub">${sub}</div></div>
-                    <span class="dp-check">${icon('check', 'icon icon-10')}</span>
-                  </div>
-                </button>`;
-              }).join('')}
-            </div>
-          </div>
+          ${prefSelect('Base font size', 'Scales chat messages, composer, and panels together.', 'fontSize', ['13 px', '14 px', '15 px'], '14 px')}
+          ${prefSelect('Sent message alignment', 'Align your sent messages to the right or left.', 'userAlign', ['Right', 'Left'], 'Right')}
           ${prefToggle('Reduce motion', 'Calmer transitions and reduced canvas animation.', 'reduceMotion', false)}
         </div>`;
     } else if (section === 'models') {
@@ -3552,6 +3931,22 @@
           ${prefSelect('Hardware acceleration', 'GPU layer offloading mode.', 'gpuAccel', ['Auto', 'Metal / Vulkan', 'CUDA', 'CPU only'], 'Auto')}
           ${prefToggle('Keep model warm', 'Resident VRAM between turns for lower latency.', 'keepWarm', true)}
           ${prefToggle('Stream tokens', 'Render the response as it decodes.', 'streamTokens', true)}
+        </div>
+        <div class="set-group">
+          <div class="set-group-head"><span>Available local models</span><span>4 installed</span></div>
+          ${[
+            ['gemma4:27b', 'Think · 32k context', '58.4 t/s'],
+            ['qwen3-coder', 'Code · 64k context', '41.0 t/s'],
+            ['llama3.2:3b', 'Fast · 8k context', '96.1 t/s'],
+            ['nomic-embed', 'Embeddings', '—']
+          ].map(([m, desc, spd]) => {
+            const cur = store.get('set.activeModel', 'gemma4:27b') === m;
+            return `<div class="set-row">
+              <div class="set-info"><div class="set-name mono">${m}</div><div class="set-desc">${desc} · ${spd}</div></div>
+              <div class="set-control">${cur ? '<span class="key-status on"><i></i>Active</span>' : `<button class="btn btn-secondary btn-sm" data-pick-local-model="${m}">Use</button>`}</div>
+            </div>`;
+          }).join('')}
+          <div class="set-row"><div class="set-info"><div class="set-name">Pull another model</div><div class="set-desc">Download an Ollama model from the local registry.</div></div><div class="set-control"><button class="btn btn-secondary btn-sm" id="setPullModel">${icon('download', 'icon icon-12')}Pull model</button></div></div>
         </div>`;
     } else if (section === 'voice') {
       const orbCells = [0,1,1,1,0, 1,1,2,1,1, 1,2,2,2,1, 1,1,2,1,1, 0,1,1,1,0]
@@ -3643,24 +4038,54 @@
           <div class="set-group-note" id="keyAddNote">Keys are encrypted with the OS keychain. slate. never syncs them to a remote server.</div>
         </div>`;
     } else if (section === 'extensions') {
+      const skills = getSkills();
       const exts = getExtensions();
       settingsContent.innerHTML = `
-        <h2>Extensions</h2>
-        <p>Add capabilities to slate. Extensions run locally with the permissions you grant.</p>
+        <h2>Skills &amp; Plugins</h2>
+        <p>Manage slash skills and local MCP plugins. Changes apply immediately across the workspace.</p>
         <div class="set-group">
-          <div class="set-group-head">Installed</div>
-          <div class="ext-grid">
-            ${exts.map(x => `<div class="ext-card">
-              <div class="ext-top"><span class="ext-ico">${icon(x.icon, 'icon icon-14')}</span><span class="ext-name">${esc(x.name)}</span><button class="toggle ${x.on ? 'on' : ''}" role="switch" aria-checked="${x.on}" data-setting="ext.${esc(x.id)}" aria-label="${esc(x.name)}"><i></i></button></div>
-              <div class="ext-desc">${esc(x.desc)}</div>
+          <div class="set-group-head"><span>Skills · .slate/skills/</span><span>${skills.length} loaded</span></div>
+          ${skills.length ? `<div class="ext-grid">
+            ${skills.map(s => `<div class="ext-card">
+              <div class="ext-top">
+                <span class="ext-ico">${icon('sparkles', 'icon icon-14')}</span>
+                <span class="ext-name mono">${esc(s.name)}</span>
+                <span class="ext-badge">${esc(s.scope || 'project')}</span>
+                <div class="ext-actions">
+                  <button type="button" class="toggle ${s.on !== false ? 'on' : ''}" role="switch" aria-checked="${s.on !== false}" data-skill-toggle="${esc(s.id)}" aria-label="${esc(s.name)}"><i></i></button>
+                </div>
+              </div>
+              <div class="ext-desc">${esc(s.desc)}</div>
             </div>`).join('')}
+          </div>` : ''}
+          <div class="set-row" style="flex-wrap:wrap;gap:8px">
+            <div class="set-info"><div class="set-name">Load skill</div><div class="set-desc">Load a <code>SKILL.md</code> file from disk into <code>.slate/skills/</code>.</div></div>
+            <div class="set-control">
+              <button type="button" class="btn btn-primary btn-sm" id="loadSkillFileBtn">${icon('folder', 'icon icon-12')}Load SKILL.md</button>
+            </div>
           </div>
-          <div class="set-group-note">Toggle an extension to grant or revoke its tools. Changes apply to new turns immediately.</div>
         </div>
         <div class="set-group">
-          <div class="set-group-head">Marketplace</div>
-          <div class="set-row"><div class="set-info"><div class="set-name">Browse extensions</div><div class="set-desc">Community MCP servers, skills and command packs.</div></div><div class="set-control"><button class="btn btn-secondary btn-sm" id="extInstall">${icon('plus', 'icon icon-12')}Install</button></div></div>
-          <div class="set-row"><div class="set-info"><div class="set-name">Developer mode</div><div class="set-desc">Load an unpacked extension from disk.</div></div><div class="set-control"><button class="btn btn-ghost btn-sm" id="extLoadFolder">${icon('folder', 'icon icon-12')}Load folder</button></div></div>
+          <div class="set-group-head"><span>Plugins · slate.json</span><span>${exts.length} registered</span></div>
+          ${exts.length ? `<div class="ext-grid">
+            ${exts.map(x => `<div class="ext-card">
+              <div class="ext-top">
+                <span class="ext-ico">${icon(x.icon, 'icon icon-14')}</span>
+                <span class="ext-name mono">${esc(x.name)}</span>
+                <span class="ext-badge">${esc(x.source || 'local')}</span>
+                <div class="ext-actions">
+                  <button type="button" class="toggle ${x.on ? 'on' : ''}" role="switch" aria-checked="${x.on}" data-setting="ext.${esc(x.id)}" aria-label="${esc(x.name)}"><i></i></button>
+                </div>
+              </div>
+              <div class="ext-desc">${esc(x.desc)} <span class="mono muted">${esc(x.target || '')}</span></div>
+            </div>`).join('')}
+          </div>` : ''}
+          <div class="set-row" style="flex-wrap:wrap;gap:8px">
+            <div class="set-info"><div class="set-name">Load plugin</div><div class="set-desc">Load a plugin module (<code>.ts</code>, <code>.js</code>, <code>.json</code>) from disk.</div></div>
+            <div class="set-control">
+              <button type="button" class="btn btn-secondary btn-sm" id="loadPluginFileBtn">${icon('folder', 'icon icon-12')}Load plugin</button>
+            </div>
+          </div>
         </div>`;
     }
     bindSettingsControls(section);
@@ -3672,7 +4097,7 @@
   }
 
   function openSettings(section = settingsSection) {
-    if (voice.open) closeVoice();
+    if (voice.open && !voice.overlay) vmToggleOverlay(true);
     if (palette.classList.contains('open')) closePalette();
     const sSearch = $('#settingsSearch');
     if (sSearch) sSearch.value = '';
@@ -3696,7 +4121,13 @@
   $('#settingsBack').addEventListener('click', closeSettings);
   $$('#settingsNav button[data-section]').forEach(b => b.addEventListener('click', () => {
     const sSearch = $('#settingsSearch');
-    if (sSearch) sSearch.value = '';
+    const hadSearch = Boolean(sSearch && sSearch.value.trim());
+    if (b.dataset.section === settingsSection && !hadSearch) return;
+    if (sSearch) {
+      sSearch.value = '';
+      const clearBtn = $('#settingsSearchClear');
+      if (clearBtn) clearBtn.hidden = true;
+    }
     renderSettings(b.dataset.section);
   }));
 
@@ -3708,7 +4139,7 @@
       ['models', 'Models & Runtime'],
       ['voice', 'Voice & Audio'],
       ['keys', 'API Keys'],
-      ['extensions', 'Extensions'],
+      ['extensions', 'Skills & Plugins'],
       ['approvals', 'Approvals & Safety'],
       ['shortcuts', 'Shortcuts']
     ];
@@ -3860,7 +4291,23 @@
       }
     }
 
-    if (voice.open) drawVoice(now);
+    if (voice.open) {
+      if (voice.overlay) {
+        const t = now * 0.001;
+        vmSampleAudio(t);
+        const bars = $$('#vmMiniEq i');
+        bars.forEach((bar, idx) => {
+          const bIdx = Math.min(4, Math.floor((idx / bars.length) * 5));
+          const energy = voice.micMuted && voice.state === 'listening'
+            ? 0.08
+            : Math.max(0.15, (vmMetrics.bands5[bIdx] || 0) * 0.85 + vmMetrics.rms * 0.55 + Math.abs(Math.sin(t * 5.2 + idx * 0.9)) * 0.25);
+          bar.style.height = Math.round(5 + Math.min(1, energy) * 16) + 'px';
+          bar.style.opacity = voice.micMuted && voice.state === 'listening' ? '0.35' : '1';
+        });
+      } else {
+        drawVoice(now);
+      }
+    }
 
     requestAnimationFrame(frame);
   }
@@ -3931,9 +4378,7 @@
   renderDrawer('threads');
   const startupMode = store.get('set.startup', 'Last thread');
   if (startupMode === 'New session' || startupMode === 'Blank workspace') {
-    renderEmptyState();
-    $('#threadTitle').textContent = 'New session';
-    $('#headMeta').textContent = `${store.get('set.activeModel', 'gemma4:27b')} · 0% ctx`;
+    newSession();
   } else {
     initialStream();
   }
@@ -3946,6 +4391,7 @@
   }
   syncInspToggle();
   syncComposerMeta();
+  syncSkillPop();
   renderInspector('changes');
   renderSettings('general');
   syncProfile();

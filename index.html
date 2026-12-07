@@ -81,7 +81,6 @@
   <div class="boot-inner">
     <div class="boot-canvas-wrap"><canvas id="bootCanvas" aria-label="slate. animated wordmark"></canvas></div>
   </div>
-  <div class="boot-foot mono"><span>SLATE OS · 0.9.4</span><span class="boot-live"><i></i> LOCAL RUNTIME</span><span>22 × 5 GRID</span></div>
 </div>
 
 <!-- =========================================================
@@ -95,24 +94,36 @@
         <button class="tb-trigger" data-menu-trigger aria-expanded="false">File<svg class="icon icon-11"><use href="#i-chevron-down"/></svg></button>
         <div class="tb-drop" role="menu">
           <button class="tb-item" data-menu-action="new">New session<span class="tb-keys mono">Ctrl N</span></button>
+          <button class="tb-item" data-menu-action="voice">Voice mode<span class="tb-keys mono">Ctrl M</span></button>
           <button class="tb-item" data-menu-action="palette">Command palette<span class="tb-keys mono">Ctrl K</span></button>
           <span class="tb-sep"></span>
+          <button class="tb-item" data-menu-action="attach">Attach file…</button>
+          <button class="tb-item" data-menu-action="clear">Clear current thread</button>
           <button class="tb-item" id="exportBtn">Export workspace</button>
         </div>
       </div>
       <div class="tb-menu">
         <button class="tb-trigger" data-menu-trigger aria-expanded="false">View<svg class="icon icon-11"><use href="#i-chevron-down"/></svg></button>
         <div class="tb-drop" role="menu">
+          <button class="tb-item" data-menu-action="threads">Threads</button>
+          <button class="tb-item" data-menu-action="history">History</button>
+          <button class="tb-item" data-menu-action="files">Files</button>
+          <span class="tb-sep"></span>
           <button class="tb-item" data-menu-action="inspector">Toggle inspector<span class="tb-keys mono">Ctrl I</span></button>
           <button class="tb-item" data-menu-action="terminal">Toggle terminal<span class="tb-keys mono">Ctrl J</span></button>
+          <button class="tb-item" data-menu-action="theme">Switch color mode</button>
+          <button class="tb-item" data-menu-action="fullscreen">Fullscreen</button>
         </div>
       </div>
       <div class="tb-menu">
         <button class="tb-trigger" data-menu-trigger aria-expanded="false">Session<svg class="icon icon-11"><use href="#i-chevron-down"/></svg></button>
         <div class="tb-drop" role="menu">
-          <button class="tb-item" data-menu-action="undo">Undo</button>
-          <button class="tb-item" data-menu-action="redo">Redo</button>
+          <button class="tb-item" data-menu-action="rename">Rename session</button>
+          <button class="tb-item" data-menu-action="compact">Compact context</button>
+          <button class="tb-item" data-menu-action="checkpoint">Save checkpoint</button>
           <span class="tb-sep"></span>
+          <button class="tb-item" data-menu-action="profiles">Profiles</button>
+          <button class="tb-item" data-menu-action="audit">Audit log</button>
           <button class="tb-item" data-menu-action="settings">Settings<span class="tb-keys mono">Ctrl ,</span></button>
         </div>
       </div>
@@ -130,17 +141,17 @@
         <button class="rail-btn active" data-view="threads" data-tip="Threads" aria-label="Threads"><svg class="icon"><use href="#i-chat"/></svg></button>
         <button class="rail-btn" data-view="history" data-tip="History" aria-label="History"><svg class="icon"><use href="#i-history"/></svg></button>
         <button class="rail-btn" data-view="files" data-tip="Files" aria-label="Files"><svg class="icon"><use href="#i-files"/></svg></button>
-        <button class="rail-btn" data-view="models" data-tip="Models" aria-label="Models"><svg class="icon"><use href="#i-grid"/></svg></button>
       </div>
       <div class="rail-spacer"></div>
-      <button class="rail-avatar" id="railProfile" data-tip="Profiles · local" aria-label="Profiles">S</button>
       <button class="rail-btn" id="railSettings" data-tip="Settings · Ctrl ," aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+      <button class="rail-avatar" id="railProfile" data-tip="Profiles · local" aria-label="Profiles">S</button>
     </aside>
 
     <!-- WORKSPACE -->
     <div class="workspace" id="workspace">
 
       <div class="main" id="mainArea">
+        <button class="icon-btn insp-toggle-btn" id="inspToggle" data-tip="Toggle inspector · Ctrl I" aria-label="Toggle inspector"><svg class="icon icon-14"><use href="#i-panel"/></svg><span class="badge" id="inspBadge">1</span></button>
         <!-- DRAWER -->
         <aside class="drawer" id="drawer" aria-label="Panel"></aside>
         <div class="splitter" id="splitDrawer" role="separator" aria-orientation="vertical"></div>
@@ -151,13 +162,25 @@
             <span class="thread-title" id="threadTitle">Refactor design tokens</span>
             <span class="branch mono">main</span>
             <span class="head-spacer"></span>
-            <span class="head-meta mono" id="headMeta">gemma4:27b · 24% ctx</span>
-            <button class="icon-btn insp-toggle-btn" id="inspToggle" data-tip="Open inspector · Ctrl I" aria-label="Open inspector"><svg class="icon icon-14"><use href="#i-panel"/></svg><span class="badge" id="inspBadge">1</span></button>
           </header>
 
           <div class="stream" id="stream"></div>
 
           <div class="composer-wrap">
+            <div class="vm-mini-bar" id="vmMiniBar" aria-hidden="true">
+              <div class="vm-mini-eq" id="vmMiniEq" aria-hidden="true">
+                <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+              </div>
+              <div class="vm-mini-info">
+                <span class="vm-mini-state" id="vmMiniState">Listening</span>
+                <span class="vm-mini-cap" id="vmMiniCap">Speak naturally — Slate replies when you pause.</span>
+              </div>
+              <div class="vm-mini-actions">
+                <button class="icon-btn vm-mini-mute" id="vmMiniMute" title="Mute microphone (M)" aria-label="Mute microphone"><svg class="icon icon-13"><use href="#i-mic"/></svg></button>
+                <button class="icon-btn" id="vmMiniExpand" title="Expand voice mode (O)" aria-label="Expand voice mode"><svg class="icon icon-13"><use href="#i-expand"/></svg></button>
+                <button class="icon-btn vm-mini-dc" id="vmMiniDc" title="End voice session" aria-label="End voice session"><svg class="icon icon-13"><use href="#i-x"/></svg></button>
+              </div>
+            </div>
             <div class="composer" id="composer">
               <div class="attachments" id="attachments"></div>
               <textarea id="input" rows="1" placeholder="Ask Slate…" aria-label="Prompt"></textarea>
@@ -217,9 +240,7 @@
         <aside class="inspector" id="inspector" aria-label="Inspector">
           <div class="insp-tabs" role="tablist">
             <button class="insp-tab" role="tab" aria-selected="true">Changes</button>
-            <button class="insp-tab" role="tab" aria-selected="false">Preview</button>
             <button class="insp-tab" role="tab" aria-selected="false">Live</button>
-            <button class="insp-tab" role="tab" aria-selected="false">Checkpoints</button>
           </div>
           <div class="insp-body" id="inspBody"></div>
         </aside>
@@ -249,12 +270,10 @@
         <div class="vm-shell">
           <header class="vm-topbar">
             <div class="vm-top-right">
-              <button id="vmOverlayBtn" class="vm-btn vm-btn-icon" title="Overlay mode (O)" aria-label="Toggle overlay mode" aria-pressed="false">
+              <button id="vmOverlayBtn" class="vm-btn vm-btn-icon" title="Minimize to equalizer (O)" aria-label="Minimize voice mode" aria-pressed="false">
                 <span class="icon-slot"><svg class="icon icon-13"><use href="#i-minimize"/></svg></span>
               </button>
-              <button id="voiceExit" class="vm-btn vm-btn-icon" title="Exit voice mode (Esc)" aria-label="Exit voice mode">
-                <span class="icon-slot"><svg class="icon icon-13"><use href="#i-x"/></svg></span>
-              </button>
+
             </div>
           </header>
 
@@ -367,7 +386,7 @@
             <button data-section="models" aria-selected="false">Models &amp; Runtime</button>
             <button data-section="voice" aria-selected="false">Voice &amp; Audio</button>
             <button data-section="keys" aria-selected="false">API Keys</button>
-            <button data-section="extensions" aria-selected="false">Extensions</button>
+            <button data-section="extensions" aria-selected="false">Skills &amp; Plugins</button>
             <button data-section="approvals" aria-selected="false">Approvals &amp; Safety</button>
             <button data-section="shortcuts" aria-selected="false">Shortcuts</button>
           </nav>
@@ -391,7 +410,7 @@
 
 <div class="modal-wrap" id="modalWrap" role="dialog" aria-modal="true" aria-label="Confirm action">
   <div class="modal" id="modal">
-    <div class="modal-head"><span class="modal-ico"><svg class="icon icon-16"><use href="#i-alert"/></svg></span><div><b id="modalTitle">Restore checkpoint #4?</b><span class="mono" id="modalMeta">This will replace the current pending changes.</span></div></div>
+    <div class="modal-head"><span class="modal-ico"><svg class="icon icon-16"><use href="#i-alert"/></svg></span><div class="modal-title-wrap"><b id="modalTitle">Restore checkpoint #4?</b><span class="mono" id="modalMeta">This will replace the current pending changes.</span></div><button class="panel-close modal-close" id="modalClose" aria-label="Close modal"><svg class="icon icon-13"><use href="#i-x"/></svg></button></div>
     <div class="modal-body" id="modalBody">Checkpoint #4 contains 12 changed files from 12:42:08. Unsaved approval state will be discarded.</div>
     <div class="modal-foot"><span class="modal-note mono" id="modalNote">Esc to cancel</span><button class="btn btn-secondary" id="modalCancel">Cancel</button><button class="btn btn-primary" id="modalConfirm">Restore</button></div>
   </div>
