@@ -34,7 +34,8 @@
   };
 
   const root = document.documentElement;
-  root.dataset.theme = store.get('theme', 'dark');
+  const savedTheme = store.get('theme', 'dark');
+  root.dataset.theme = ['dark', 'oled', 'light', 'nocturne', 'moss', 'dusk'].includes(savedTheme) ? savedTheme : 'dark';
   root.dataset.hints = store.get('hints', 'on');
 
   const auditEntries = store.get('auditLog', [
@@ -75,18 +76,29 @@
     if (key === 'density') root.dataset.density = String(value).toLowerCase();
     if (key === 'reduceMotion') root.dataset.reduceMotion = value ? 'on' : 'off';
     if (key === 'fontSize') root.dataset.fontSize = String(value).replace(/\s+/g, '');
+    if (key === 'monoFont') {
+      const map = {
+        'JetBrains Mono': '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+        'Fira Code': '"Fira Code", "JetBrains Mono", ui-monospace, monospace',
+        'SF Mono': 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+        'Cascadia Code': '"Cascadia Code", "JetBrains Mono", ui-monospace, monospace',
+        'System Mono': 'ui-monospace, SFMono-Regular, Consolas, monospace'
+      };
+      root.style.setProperty('--font-mono', map[value] || map['JetBrains Mono']);
+    }
     if (key === 'userAlign') root.dataset.userAlign = String(value).toLowerCase();
     if (key === 'language') {
       const map = { English: 'en', Français: 'fr', Deutsch: 'de', Español: 'es', 日本語: 'ja' };
       root.lang = map[value] || 'en';
       syncComposerMeta();
   syncSkillPop();
+  syncRuntimePopModels();
     }
     if (key === 'sendKey' || key === 'autoConnect' || key === 'ext.voice') syncComposerMeta();
   }
 
   root.dataset.userAlign = 'right';
-  ['hints', 'density', 'reduceMotion', 'fontSize', 'userAlign'].forEach(key => {
+  ['hints', 'density', 'reduceMotion', 'fontSize', 'monoFont', 'userAlign'].forEach(key => {
     const stored = store.get('set.' + key, null);
     if (stored != null) applyPreference(key, stored);
   });
@@ -182,11 +194,21 @@
     </svg>`;
   }
 
+  function monogramSymbolSVG(color = 'currentColor') {
+    const rects = MONOGRAM.pixels
+      .map(p => `<rect x="${p.x}" y="${p.y}" width="1" height="1" fill="${color}"/>`)
+      .join('');
+    return `<svg viewBox="0 0 ${MONOGRAM.width} ${MONOGRAM.height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Slate" style="width:24px;height:20px;display:block">${rects}</svg>`;
+  }
+
+  const isLightTheme = () => root.dataset.theme === 'light';
+
   function renderBrandMarks() {
-    const variant = root.dataset.theme === 'dark' ? 'dark' : 'light';
-    const ink = root.dataset.theme === 'dark' ? '#FAFAFA' : '#09090B';
+    const variant = isLightTheme() ? 'light' : 'dark';
+    const inkMap = { light: '#09090B', nocturne: '#E0F2FE', moss: '#D8E8E0', dusk: '#E6E0F8' };
+    const ink = inkMap[root.dataset.theme] || '#FAFAFA';
     const put = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; };
-    put('#titleSquircle', squircleSVG(variant));
+    put('#titleSquircle', monogramSymbolSVG(ink));
     put('#railSquircle', squircleSVG(variant));
     put('#labSquircle', squircleSVG(variant));
     put('#titleWord', wordmarkSVG(ink));
@@ -210,7 +232,7 @@
   function renderAnimatedSlate(ctx, cw, ch, presetId, elapsedSec, opts = {}) {
     const isDark = opts.isDark !== false;
     const bg = isDark ? '#09090B' : '#FFFFFF';
-    const inkRgb = isDark ? [250, 250, 250] : [9, 9, 11];
+    const inkRgb = opts.inkRgb || (isDark ? [250, 250, 250] : [9, 9, 11]);
     const mutedRgb = isDark ? [63, 63, 70] : [212, 212, 216];
     const gridColor = isDark ? 'rgba(255,255,255,0.055)' : 'rgba(9,9,11,0.06)';
 
@@ -509,10 +531,9 @@
     $$('[data-theme-label]').forEach(el => { el.textContent = root.dataset.theme.toUpperCase(); });
   }
 
-  function toggleTheme(originEl = null) {
-    if (themeBusy) return;
+  function setTheme(next, originEl = null) {
+    if (themeBusy || !next || root.dataset.theme === next) return;
     themeBusy = true;
-    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
     const rect = originEl && originEl.getBoundingClientRect ? originEl.getBoundingClientRect() : null;
     const x = rect ? Math.round(rect.left + rect.width / 2) : Math.round(window.innerWidth / 2);
     const y = rect ? Math.round(rect.top + rect.height / 2) : Math.round(window.innerHeight / 2);
@@ -546,6 +567,9 @@
         themeBusy = false;
       }, 500);
     }
+  }
+  function toggleTheme(originEl = null) {
+    setTheme(isLightTheme() ? 'dark' : 'light', originEl);
   }
   syncThemeSwitch();
   renderBrandMarks();
@@ -592,6 +616,7 @@
       drawer.innerHTML = `
         <div class="drawer-head"><span class="drawer-title">History</span><span class="drawer-sub">LOCAL</span></div>
         <div class="drawer-search">${icon('search', 'icon icon-13')}<input id="drawerSearch" placeholder="Search checkpoints…" aria-label="Search history"><button class="search-clear" id="drawerSearchClear" aria-label="Clear search" hidden><svg class="icon icon-12"><use href="#i-x"/></svg></button><kbd>⌘H</kbd></div>
+        <button class="drawer-new-session" data-action="clear-history" ${historyCleared ? 'disabled' : ''}>${icon('trash', 'icon icon-13')}${historyCleared ? 'History cleared' : 'Clear local history'}</button>
         <div class="drawer-scroll">
           ${historyCleared ? `<div class="drawer-empty">${icon('history', 'icon icon-16')}<span>No checkpoint history on this device.</span><span class="mono">History stays local.</span></div>` : `
           <div class="drawer-label">Checkpoints</div>
@@ -601,12 +626,12 @@
           <div class="drawer-label">Sessions</div>
           ${['Voice mode session — 4m 28s', 'Token refactor — 18m 04s', 'App shell resizing — 32m 11s'].map((s, i) => `<div class="info-row" style="animation-delay:${(i + 4) * 26}ms">${icon('history', 'icon icon-13')}<span>${s}</span><span class="file-size">${['now', '1h', '3h'][i]}</span></div>`).join('')}
           `}
-          <button class="drawer-cta" data-action="clear-history" ${historyCleared ? 'disabled' : ''}>${icon('trash', 'icon icon-12')}${historyCleared ? 'History cleared' : 'Clear local history'}</button>
         </div>`;
     } else if (view === 'files') {
       drawer.innerHTML = `
         <div class="drawer-head"><span class="drawer-title">Files</span><span class="drawer-sub">slate-ide</span></div>
         <div class="drawer-search">${icon('search', 'icon icon-13')}<input id="drawerSearch" placeholder="Filter files…" aria-label="Filter files"><button class="search-clear" id="drawerSearchClear" aria-label="Clear search" hidden><svg class="icon icon-12"><use href="#i-x"/></svg></button><kbd>@</kbd></div>
+        <button class="drawer-new-session" data-action="attach-file">${icon('paperclip', 'icon icon-13')}Attach to prompt</button>
         <div class="drawer-scroll">
           <div class="drawer-label">src / design</div>
           ${[
@@ -619,7 +644,6 @@
           <div class="drawer-label">brand</div>
           <div class="file-row" data-file="logo.svg">${icon('image', 'icon icon-13')}<span>logo.svg</span><span class="file-dir">22 × 5</span></div>
           <div class="file-row" data-file="icon.svg">${icon('image', 'icon icon-13')}<span>icon.svg</span><span class="file-dir">squircle</span></div>
-          <button class="drawer-cta" data-action="attach-file">${icon('paperclip', 'icon icon-12')}Attach to prompt</button>
         </div>`;
     }
     bindDrawer();
@@ -779,6 +803,14 @@
     $$('[data-file]', drawer).forEach(row => {
       row.addEventListener('click', () => {
         const name = row.dataset.file;
+        if (/\.(svg|png|jpg|jpeg|webp|gif)$/i.test(name)) {
+          const isLogo = name === 'logo.svg';
+          const art = isLogo
+            ? `<div style="width:440px;height:100px;color:var(--ink)">${wordmarkSVG('currentColor')}</div>`
+            : `<div style="width:220px;height:220px">${squircleSVG(isLightTheme() ? 'light' : 'dark')}</div>`;
+          openImagePreview(art, name);
+          return;
+        }
         openModal({
           title: name,
           meta: 'Workspace file · local',
@@ -1092,7 +1124,7 @@
   function renderEmptyState() {
     setEmptyState(false);
     stream.innerHTML = `<div class="stream-empty">
-      <div id="emptyWord" style="width:min(54vw,330px);height:75px;color:var(--ink)">${wordmarkSVG('currentColor')}</div>
+      <div id="emptyWord" style="width:min(56vw,352px);height:80px;color:var(--ink)">${wordmarkSVG('currentColor')}</div>
     </div>`;
     const composerWrap = $('.composer-wrap');
     if (composerWrap) $('.stream-empty', stream).appendChild(composerWrap);
@@ -1488,6 +1520,16 @@
         </div>`;
     }
     bindInspector();
+    requestAnimationFrame(syncDiffFades);
+  }
+
+  function syncDiffFades() {
+    $$('.diff-file').forEach(card => {
+      const hasOverflow = card.scrollWidth - card.clientWidth > 1;
+      const atEnd = card.scrollLeft + card.clientWidth >= card.scrollWidth - 2;
+      card.classList.toggle('has-overflow', hasOverflow);
+      card.classList.toggle('is-scrolled-end', !hasOverflow || atEnd);
+    });
   }
 
   function bindInspector() {
@@ -1525,13 +1567,22 @@
     btn.classList.toggle('active', open);
     btn.setAttribute('aria-pressed', String(open));
     btn.dataset.tip = open ? 'Close inspector · Ctrl I' : 'Open inspector · Ctrl I';
+    if (open) {
+      const badge = $('#inspBadge');
+      if (badge) {
+        badge.textContent = '0';
+        badge.classList.add('is-empty');
+      }
+    }
   }
   function toggleInspector(force) {
     const collapsed = typeof force === 'boolean' ? !force : !inspector.classList.contains('is-collapsed');
     inspector.classList.toggle('is-collapsed', collapsed);
+    if (!collapsed && overlayPanels()) drawer.classList.add('is-collapsed');
     store.set('set.inspectorOpen', !collapsed);
     if (!collapsed) clampPanels();
     syncInspToggle();
+    syncPanelScrim();
   }
   $('#inspToggle').addEventListener('click', () => toggleInspector());
   syncInspToggle();
@@ -1853,6 +1904,7 @@
       trigger.setAttribute('aria-expanded', String(willOpen));
     });
   });
+  document.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('click', e => {
     const iconBtn = e.target.closest('button');
     if (iconBtn) {
@@ -2097,9 +2149,14 @@
     if (settingsPage.classList.contains('open')) closeSettings();
     if (voice.open && !voice.overlay) vmToggleOverlay(true);
     drawer.classList.remove('is-collapsed');
+    if (overlayPanels()) {
+      inspector.classList.add('is-collapsed');
+      syncInspToggle();
+    }
     railBtns.forEach(b => b.classList.toggle('active', b.dataset.view === view));
     renderDrawer(view);
     clampPanels();
+    syncPanelScrim();
   }
 
   function renderPalette(query = '') {
@@ -2195,7 +2252,95 @@
   $('#modalClose').addEventListener('click', closeModal);
   $('#modalConfirm').addEventListener('click', () => { const fn = modalConfirm; closeModal(); if (fn) fn(); });
   modalWrap.addEventListener('click', e => { if (e.target === modalWrap) closeModal(); });
-  scrim.addEventListener('click', () => { closePalette(); closeModal(); });
+  /* Image / SVG Previewer (dimmed backdrop, wheel/key zoom, drag pan) */
+  const imgPreviewWrap = $('#imgPreviewWrap');
+  const imgPreviewStage = $('#imgPreviewStage');
+  const imgPreviewContent = $('#imgPreviewContent');
+  const imgPreviewState = { open: false, scale: 1, x: 0, y: 0 };
+
+  function syncImgPreviewTransform() {
+    if (imgPreviewContent) {
+      imgPreviewContent.style.transform = `translate3d(${imgPreviewState.x}px, ${imgPreviewState.y}px, 0) scale(${imgPreviewState.scale.toFixed(2)})`;
+    }
+    const zEl = $('#imgPreviewZoom');
+    if (zEl) zEl.textContent = Math.round(imgPreviewState.scale * 100) + '%';
+  }
+
+  function openImagePreview(htmlOrUrl, title = 'Preview') {
+    imgPreviewState.open = true;
+    imgPreviewState.scale = 1;
+    imgPreviewState.x = 0;
+    imgPreviewState.y = 0;
+    $('#imgPreviewTitle').textContent = title;
+    imgPreviewContent.innerHTML = htmlOrUrl.startsWith('<')
+      ? htmlOrUrl
+      : `<img src="${esc(htmlOrUrl)}" alt="${esc(title)}" style="max-width:75vw;max-height:70vh;display:block;pointer-events:none">`;
+    syncImgPreviewTransform();
+    imgPreviewWrap.classList.add('open');
+    scrim.classList.add('on');
+  }
+
+  function closeImagePreview() {
+    if (!imgPreviewState.open) return;
+    imgPreviewState.open = false;
+    imgPreviewWrap.classList.remove('open');
+    if (!palette.classList.contains('open') && !modalWrap.classList.contains('open')) scrim.classList.remove('on');
+  }
+
+  function zoomImgPreview(delta) {
+    imgPreviewState.scale = Math.max(0.4, Math.min(4, imgPreviewState.scale + delta));
+    syncImgPreviewTransform();
+  }
+
+  $('#imgZoomIn')?.addEventListener('click', () => zoomImgPreview(0.25));
+  $('#imgZoomOut')?.addEventListener('click', () => zoomImgPreview(-0.25));
+  $('#imgZoomReset')?.addEventListener('click', () => {
+    imgPreviewState.scale = 1; imgPreviewState.x = 0; imgPreviewState.y = 0; syncImgPreviewTransform();
+  });
+  $('#imgPreviewClose')?.addEventListener('click', closeImagePreview);
+  imgPreviewStage?.addEventListener('wheel', e => {
+    if (!imgPreviewState.open) return;
+    e.preventDefault();
+    zoomImgPreview(e.deltaY < 0 ? 0.18 : -0.18);
+  }, { passive: false });
+  imgPreviewStage?.addEventListener('pointerdown', e => {
+    if (e.target === imgPreviewStage) {
+      // Allow clicking outside content to close if not dragged, or pan inside content
+    }
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = imgPreviewState.x;
+    const origY = imgPreviewState.y;
+    let moved = false;
+    imgPreviewStage.classList.add('is-panning');
+    const onMove = ev => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      if (moved) {
+        imgPreviewState.x = origX + dx;
+        imgPreviewState.y = origY + dy;
+        syncImgPreviewTransform();
+      }
+    };
+    const onUp = () => {
+      imgPreviewStage.classList.remove('is-panning');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (!moved && e.target === imgPreviewStage) closeImagePreview();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+  document.addEventListener('keydown', e => {
+    if (!imgPreviewState.open) return;
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomImgPreview(0.25); }
+    else if (e.key === '-') { e.preventDefault(); zoomImgPreview(-0.25); }
+    else if (e.key === '0') { e.preventDefault(); imgPreviewState.scale = 1; imgPreviewState.x = 0; imgPreviewState.y = 0; syncImgPreviewTransform(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeImagePreview(); }
+  });
+
+  scrim.addEventListener('click', () => { closePalette(); closeModal(); closeImagePreview(); });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       if (modalWrap.classList.contains('open')) { closeModal(); return; }
@@ -2225,7 +2370,7 @@
     micMuted: false,
     sharing: false,
     disconnected: false,
-    themeBlend: root.dataset.theme === 'light' ? 1 : 0,
+    themeBlend: isLightTheme() ? 1 : 0,
     fallbackIndex: 0,
     autoTurns: 0
   };
@@ -2393,13 +2538,13 @@
       hints.textContent = 'Esc to exit voice mode';
     } else if (voice.state === 'thinking') {
       heading.textContent = 'Thinking…';
-      hints.textContent = 'M or Space to mute · Esc to exit';
+      hints.textContent = 'M mute · V style · Esc exit';
     } else if (voice.state === 'talking') {
       heading.textContent = 'Speaking…';
-      hints.textContent = 'Speak anytime to interrupt · M to mute · Esc to exit';
+      hints.textContent = 'Speak to interrupt · M mute · V style · Esc exit';
     } else {
       heading.textContent = voice.micMuted ? 'Microphone muted' : 'Listening';
-      hints.textContent = 'M or Space to mute · Esc to exit';
+      hints.textContent = 'M mute · V style · Esc exit';
     }
 
     if (micBtn) {
@@ -2704,22 +2849,31 @@
   }
 
   function vmToggleOverlay(force) {
-    voice.overlay = typeof force === 'boolean' ? force : !voice.overlay;
+    const nextOverlay = typeof force === 'boolean' ? force : !voice.overlay;
+    if (nextOverlay === voice.overlay) return;
+    voice.overlay = nextOverlay;
     const miniBar = $('#vmMiniBar');
+    const shell = $('.vm-shell', voiceStage);
     if (voice.overlay) {
+      const prevRect = shell ? shell.getBoundingClientRect() : null;
       voiceStage.classList.remove('open');
       voiceStage.setAttribute('aria-hidden', 'true');
       if (miniBar) {
         miniBar.classList.add('open');
         miniBar.setAttribute('aria-hidden', 'false');
+        if (prevRect && prevRect.width > 0) morphComposerDown(miniBar, prevRect);
       }
     } else {
+      const prevRect = (miniBar && miniBar.classList.contains('open')) ? miniBar.getBoundingClientRect() : null;
       if (miniBar) {
         miniBar.classList.remove('open');
         miniBar.setAttribute('aria-hidden', 'true');
       }
+      voiceStage.classList.remove('is-overlay');
       voiceStage.classList.add('open');
       voiceStage.setAttribute('aria-hidden', 'false');
+      if (shell && prevRect && prevRect.width > 0) morphComposerDown(shell, prevRect);
+      vmLastFrame = 0;
       requestAnimationFrame(() => {
         vmResizeCanvas();
         vmInitPositions();
@@ -2868,8 +3022,8 @@
     }
   })();
 
-  const VM_WAVE_COLS = 46;
-  const VM_WAVE_ROWS = 15;
+  const VM_WAVE_COLS = 64;
+  const VM_WAVE_ROWS = 14;
   const VM_PILLARS = 5;
   const VM_PILLAR_COLS = 6;
   const VM_PILLAR_PROFILES = [0.46, 0.74, 1.0, 0.74, 0.46];
@@ -3016,21 +3170,21 @@
 
     if (!hasRealSignal) {
       if (voice.state === 'talking') {
-        const gate = 0.52 + 0.48 * Math.sin(t * 2.15 + Math.sin(t * 0.7));
-        const syllable = Math.max(0, Math.sin(t * 9.2) * 0.55 + Math.sin(t * 14.7 + 1.1) * 0.35 + 0.35);
-        const env = Math.min(1, gate * syllable * 1.15);
-        rawRms = 0.22 + env * 0.68;
-        rawBass = 0.25 + env * 0.62 * (0.65 + 0.35 * Math.sin(t * 3.4));
-        rawMid = 0.28 + env * 0.72;
-        rawTreble = 0.16 + env * 0.58 * (0.5 + 0.5 * Math.sin(t * 11.3));
+        const wordGate = 0.32 + 0.68 * Math.max(0, Math.sin(t * 2.9 + Math.sin(t * 1.15)));
+        const syllable = Math.pow(Math.max(0, Math.sin(t * 11.8) * 0.58 + Math.sin(t * 17.6 + 0.9) * 0.42 + 0.28), 1.25);
+        const env = Math.min(1, wordGate * syllable * 1.28);
+        rawRms = 0.18 + env * 0.82;
+        rawBass = 0.2 + env * 0.78 * (0.6 + 0.4 * Math.sin(t * 4.1));
+        rawMid = 0.24 + env * 0.76;
+        rawTreble = 0.16 + env * 0.74 * (0.45 + 0.55 * Math.sin(t * 13.5));
         for (let b = 0; b < 5; b++) {
-          raw5[b] = Math.min(1, 0.24 + env * (0.52 + 0.48 * Math.sin(t * (6.2 + b * 1.1) + b * 1.15)));
+          raw5[b] = Math.min(1, 0.18 + env * (0.48 + 0.52 * Math.sin(t * (7.4 + b * 1.35) + b * 1.2)));
         }
         for (let c = 0; c < VM_WAVE_COLS; c++) {
           const nx = (c / (VM_WAVE_COLS - 1)) * 2 - 1;
-          const win = Math.cos(nx * Math.PI * 0.5);
-          const w = (Math.sin(nx * 5.2 - t * 6.8) * 0.55 + Math.sin(nx * 10.4 + t * 9.5) * 0.35) * env * win;
-          vmMetrics.waveSamples[c] += (w - vmMetrics.waveSamples[c]) * 0.28;
+          const win = Math.pow(Math.cos(nx * Math.PI * 0.5), 0.85);
+          const w = (Math.sin(nx * 4.6 - t * 6.8) * 0.62 + Math.sin(nx * 9.2 + t * 9.4) * 0.38) * (0.35 + env * 0.85) * win;
+          vmMetrics.waveSamples[c] += (w - vmMetrics.waveSamples[c]) * 0.42;
         }
       } else if (voice.state === 'listening' && !vmMicLive) {
         const breath = 0.2 + 0.32 * Math.max(0, Math.sin(t * 4.2) * Math.cos(t * 1.9));
@@ -3063,7 +3217,7 @@
       }
     }
 
-    const ease = 0.22;
+    const ease = voice.state === 'talking' ? 0.38 : 0.24;
     vmMetrics.rms += (rawRms - vmMetrics.rms) * ease;
     vmMetrics.bass += (rawBass - vmMetrics.bass) * ease;
     vmMetrics.mid += (rawMid - vmMetrics.mid) * ease;
@@ -3109,7 +3263,7 @@
     const cx = vmW * 0.5;
     const cy = vmH * 0.5;
     const minDim = Math.min(vmW, vmH);
-    const activeGeom = voice.state === 'talking' ? voice.style : 'orb';
+    const activeGeom = voice.style;
 
     if (activeGeom !== vmLastGeom || voice.state !== vmLastState) {
       vmLastGeom = activeGeom;
@@ -3119,7 +3273,7 @@
     const morphAge = (now - vmMorphStart) * 0.001;
     const isReshaping = morphAge < 0.65;
 
-    const targetTheme = root.dataset.theme === 'light' ? 1 : 0;
+    const targetTheme = isLightTheme() ? 1 : 0;
     voice.themeBlend += (targetTheme - voice.themeBlend) * (1 - Math.exp(-10 * dt));
 
     const { rms, bass, mid, treble } = vmMetrics;
@@ -3149,8 +3303,8 @@
         } else if (voice.state === 'thinking') {
           scale = 0.64 + 0.014 * Math.sin(t * 2.2);
         } else {
-          scale = 1 + bass * 0.16 + rms * 0.07 + Math.sin(d.dist * 7.2 - t * 6.5) * (0.025 + mid * 0.065);
-          if (d.isOuterHalo) radialJitter = (treble * 9 + rms * 6.5) * (0.35 + 0.65 * Math.sin(t * 6.5 + d.seed * 14));
+          scale = 1 + bass * 0.24 + rms * 0.14 + Math.sin(d.dist * 7.2 - t * 7.5) * (0.03 + mid * 0.09);
+          if (d.isOuterHalo) radialJitter = (treble * 13 + rms * 9) * (0.35 + 0.65 * Math.sin(t * 7.5 + d.seed * 14));
         }
 
         tx = cx + d.gx * orbStep * scale + Math.cos(d.angle) * radialJitter;
@@ -3187,30 +3341,43 @@
         }
       } else if (activeGeom === 'wave') {
         const colNorm = d.waveCol / (VM_WAVE_COLS - 1);
-        const edgeWindow = Math.sin(colNorm * Math.PI);
+        const nx = colNorm * 2 - 1;
+        const edgeWindow = Math.pow(Math.sin(colNorm * Math.PI), 0.9);
         const sample = vmMetrics.waveSamples[d.waveCol] || 0;
-        const waveCenterOffset = sample * waveHeight * 0.52 * edgeWindow;
-        const bandThickness = (0.24 + (rms * 0.45 + Math.abs(sample) * 0.55) * 0.76) * edgeWindow;
         const xPos = cx - waveWidth * 0.5 + colNorm * waveWidth;
-        const rowSpan = waveHeight * 0.54;
+        const rowSpan = waveHeight * 0.62;
+        const ampDrive = 0.28 + rms * 0.56 + mid * 0.34;
 
-        if (d.waveActive) {
-          const distFromSpine = Math.abs(d.waveRowNorm);
-          const activeNorm = Math.max(0, 1 - distFromSpine / Math.max(0.14, bandThickness));
-          tx = xPos;
-          const clamped = Math.max(-bandThickness, Math.min(bandThickness, d.waveRowNorm));
-          ty = cy + waveCenterOffset + (activeNorm > 0.02 ? d.waveRowNorm : clamped * 0.6) * rowSpan;
-          if (activeNorm > 0.02) {
-            const coreGlow = Math.pow(activeNorm, 1.12);
-            const texture = (Math.sin(d.waveCol * 0.42 - t * 4.6 + d.seed * 4.5) * 0.5 + 0.5) * 0.25;
-            const intensity = Math.min(1, coreGlow * 0.85 + texture * coreGlow + mid * 0.25 * coreGlow);
-            tr = 1.05 + intensity * (2.3 + mid * 1.4);
-            tLum = 62 + intensity * 188;
-            tAlpha = Math.min(1, 0.16 + intensity * 0.84) * (0.25 + 0.75 * edgeWindow);
-          }
-        } else {
-          tx = xPos;
-          ty = cy + waveCenterOffset + d.waveRowNorm * rowSpan * 0.32;
+        // 3 intertwined harmonic curves matching the reference 3D dot-ribbon
+        const c1 = (Math.sin(nx * 4.2 - t * 5.2) * 0.65 + sample * 0.45) * ampDrive * edgeWindow;
+        const c2 = (Math.sin(nx * 3.5 + t * 3.9 + 1.9) * 0.55 - sample * 0.25) * ampDrive * edgeWindow;
+        const c3 = (Math.sin(nx * 5.8 - t * 3.1 + 3.6) * 0.42) * ampDrive * edgeWindow;
+
+        const yNorm = d.waveRowNorm * (0.2 + 0.8 * edgeWindow);
+        tx = xPos;
+        ty = cy + yNorm * rowSpan;
+
+        const dist1 = Math.abs(yNorm - c1);
+        const dist2 = Math.abs(yNorm - c2);
+        const dist3 = Math.abs(yNorm - c3);
+        const envHi = Math.max(c1, c2, c3, Math.abs(c1) * 0.45) + 0.08 * edgeWindow;
+        const envLo = Math.min(c1, c2, c3, -Math.abs(c2) * 0.45) - 0.08 * edgeWindow;
+
+        const crest1 = Math.exp(-(dist1 * dist1) / 0.012);
+        const crest2 = Math.exp(-(dist2 * dist2) / 0.018);
+        const crest3 = Math.exp(-(dist3 * dist3) / 0.024);
+        const inInterior = (yNorm <= envHi && yNorm >= envLo) ? 1 : 0;
+
+        if (crest1 > 0.08 || crest2 > 0.08 || inInterior) {
+          const spine = Math.max(crest1, crest2 * 0.72, crest3 * 0.48);
+          const depth = inInterior ? (1 - Math.min(1, Math.abs(yNorm) / Math.max(0.15, Math.max(Math.abs(envHi), Math.abs(envLo))))) * 0.45 : 0;
+          const intensity = Math.min(1, spine * 0.92 + depth * 0.45 + mid * 0.18 * spine);
+          const endPinch = 0.28 + 0.72 * edgeWindow;
+          tr = (0.95 + intensity * (2.6 + rms * 1.1)) * (0.65 + 0.35 * edgeWindow);
+          tLum = 56 + intensity * 194;
+          tAlpha = Math.min(1, (0.14 + intensity * 0.86) * endPinch);
+          // Snap bright spine dots cleanly onto the primary ribbon curve
+          if (crest1 > 0.55) ty = cy + (yNorm * 0.35 + c1 * 0.65) * rowSpan;
         }
       } else {
         const pIdx = d.pillarIdx;
@@ -3218,7 +3385,7 @@
         const pillarMaxH = pillarBaseMaxH * VM_PILLAR_PROFILES[pIdx];
         const halfW = pillarWidth * 0.5;
         const minHalfH = Math.max(halfW * 1.08, (pillarMaxH * 0.5) * 0.42);
-        const energyDrive = Math.min(1, bandEnergy * 0.9 + rms * 0.26);
+        const energyDrive = Math.min(1, bandEnergy * 1.15 + rms * 0.36);
         const activeHalfH = minHalfH + (pillarMaxH * 0.5 - minHalfH) * energyDrive;
         const pillarCenterX = (cx - totalPillarsW * 0.5) + pIdx * (pillarWidth + pillarGap) + halfW;
         const localX = d.pillarColNorm * (halfW - 3.2);
@@ -3301,7 +3468,7 @@
     voice.open = true;
     voice.threadId = THREADS.find(t => t.active)?.id || null;
     voice.overlay = Boolean(store.get('set.voiceOverlayDefault', false));
-    voiceStage.classList.toggle('is-overlay', voice.overlay);
+    voiceStage.classList.remove('is-overlay');
     const vShell = $('.vm-shell', voiceStage);
     if (vShell && !voice.overlay) {
       vShell.style.left = '';
@@ -3333,9 +3500,13 @@
     vmSyncUI();
     vmCaption('Listening — speak naturally and Slate replies when you pause.');
     setTimeout(() => {
-      vmResizeCanvas();
-      vmInitPositions();
-      voiceStage.focus({ preventScroll: true });
+      if (!voice.overlay) {
+        vmResizeCanvas();
+        vmInitPositions();
+        voiceStage.focus({ preventScroll: true });
+      } else {
+        $('#vmMiniBar')?.scrollIntoView({ block: 'nearest' });
+      }
       vmBeginListening();
       vmPopulateDevices();
     }, 40);
@@ -3367,6 +3538,7 @@
 
   $('#vmOverlayBtn').addEventListener('click', () => vmToggleOverlay());
   $('#vmDisconnectBtn').addEventListener('click', closeVoice);
+  $('#voiceExit')?.addEventListener('click', closeVoice);
   $('#vmMiniMute')?.addEventListener('click', vmToggleMicMute);
   $('#vmMiniExpand')?.addEventListener('click', () => vmToggleOverlay(false));
   $('#vmMiniDc')?.addEventListener('click', closeVoice);
@@ -3402,9 +3574,16 @@
     } else if (e.key.toLowerCase() === 'o') {
       e.preventDefault();
       vmToggleOverlay();
+    } else if (e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      const idx = VM_STYLES.indexOf(voice.style);
+      voice.style = VM_STYLES[(idx + 1) % VM_STYLES.length];
+      store.set('voiceStyle', voice.style);
+      vmSyncUI();
+      vmCaption('Voice style: ' + voice.style.charAt(0).toUpperCase() + voice.style.slice(1));
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (vmAudioPop.classList.contains('open')) vmClosePopover();
+      if (vmAudioPop.classList.contains('open')) { e.stopImmediatePropagation(); vmClosePopover(); }
       else closeVoice();
     }
   });
@@ -3436,13 +3615,65 @@
   }
 
   const DEFAULT_PROVIDERS = [
-    { name: 'OpenAI', mask: 'sk-live-••••••••••••4f2a', on: true },
-    { name: 'Anthropic', mask: 'sk-ant-••••••••••••9c1', on: true },
-    { name: 'Google AI', mask: 'AIza••••••••••••••7d', on: false },
-    { name: 'OpenRouter', mask: 'sk-or-••••••••••••12be', on: true }
+    { name: 'OpenAI', mask: 'sk-live-••••••••••••4f2a', on: true, models: ['gpt-4o', 'o3-mini'] },
+    { name: 'Anthropic', mask: 'sk-ant-••••••••••••9c1', on: true, models: ['claude-sonnet-4', 'claude-opus-4'] },
+    { name: 'Google AI', mask: 'AIza••••••••••••••7d', on: false, models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
+    { name: 'OpenRouter', mask: 'sk-or-••••••••••••12be', on: true, models: ['deepseek-r1', 'qwen-2.5-coder-32b'] }
   ];
-  const getProviders = () => store.get('set.apiProviders', DEFAULT_PROVIDERS);
-  const saveProviders = list => store.set('set.apiProviders', list);
+  const getProviders = () => {
+    const saved = store.get('set.apiProviders', DEFAULT_PROVIDERS);
+    return saved.map(p => {
+      const def = DEFAULT_PROVIDERS.find(d => d.name === p.name);
+      return { ...p, models: p.models && p.models.length ? p.models : (def ? def.models : ['custom-model']) };
+    });
+  };
+  const saveProviders = list => {
+    store.set('set.apiProviders', list);
+    syncRuntimePopModels();
+  };
+
+  function setActiveMainModel(modelName, modeLabel = '') {
+    if (!modelName) return;
+    store.set('set.activeModel', modelName);
+    const isCloud = getProviders().some(p => p.on && (p.models || []).includes(modelName));
+    const mode = modeLabel || (isCloud ? 'API' : 'Think');
+    const pct = $('#ctxPct')?.textContent || (ctxPct + '%');
+    const rtLabel = $('.rt-label', $('#runtimeBtn'));
+    if (rtLabel) rtLabel.innerHTML = `${esc(modelName)} · ${esc(mode)} · <span id="ctxPct">${esc(pct)}</span> ctx`;
+    const titleSpan = $('.runtime-title span:first-child', runtimePop);
+    const chipSpan = $('.runtime-title .chip', runtimePop);
+    if (titleSpan) titleSpan.textContent = modelName;
+    if (chipSpan) chipSpan.textContent = mode;
+    syncRuntimePopModels();
+    if (inspTab === 'live') renderInspector('live');
+    logAudit('runtime', `main model → ${modelName}`, 'approved');
+  }
+
+  function syncRuntimePopModels() {
+    const listEl = $('.pop-list', runtimePop);
+    if (!listEl) return;
+    const cur = store.get('set.activeModel', 'gemma4:27b');
+    const localModels = [
+      ['gemma4:27b', 'Think', '58.4 tok/s'],
+      ['qwen3-coder', 'Code', '41.0 tok/s'],
+      ['llama3.2:3b', 'Fast', '96.1 tok/s']
+    ];
+    const apiModels = [];
+    getProviders().filter(p => p.on).forEach(p => {
+      (p.models || []).forEach(m => apiModels.push([m, 'API', p.name]));
+    });
+    const all = localModels.concat(apiModels);
+    listEl.innerHTML = all.map(([m, mode, meta]) =>
+      `<button class="pop-item ${cur === m ? 'selected' : ''}" data-runtime-model="${esc(m)}" data-runtime-mode="${esc(mode)}"><span class="mono">${esc(m)}</span><span class="pop-n">${esc(meta)}</span></button>`
+    ).join('');
+    $$('[data-runtime-model]', listEl).forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.classList.contains('selected')) { closePops(); return; }
+        setActiveMainModel(btn.dataset.runtimeModel, btn.dataset.runtimeMode);
+        closePops();
+      });
+    });
+  }
   const maskSecret = value => '••••••••••••' + String(value).trim().slice(-4);
 
   const DEFAULT_SKILLS = [
@@ -3457,6 +3688,7 @@
   function saveSkills(list) {
     store.set('set.skillsList', list);
     syncSkillPop();
+  syncRuntimePopModels();
   }
   function syncSkillPop() {
     const active = getSkills().filter(s => s.on !== false);
@@ -3511,6 +3743,19 @@
 
   function wireKeySettings() {
     const providers = getProviders();
+    const mainSel = $('#keyMainModelSelect', settingsContent);
+    if (mainSel) {
+      mainSel.addEventListener('change', () => {
+        setActiveMainModel(mainSel.value);
+        renderSettings('keys');
+      });
+    }
+    $$('[data-use-api-model]', settingsContent).forEach(btn => {
+      btn.addEventListener('click', () => {
+        setActiveMainModel(btn.dataset.useApiModel, 'API');
+        renderSettings('keys');
+      });
+    });
     const note = $('#keyAddNote');
     const setNote = (msg, isError = false) => {
       if (!note) return;
@@ -3549,20 +3794,23 @@
     const saveBtn = $('#keyAddSave');
     if (saveBtn) saveBtn.addEventListener('click', () => {
       const name = $('#keyAddProvider')?.value || 'Custom endpoint';
+      const customModel = ($('#keyAddModel')?.value || '').trim();
       const secret = ($('#keyAddSecret')?.value || '').trim();
       if (!secret) {
         setNote('Enter a secret key before saving.', true);
         return;
       }
-      const list = getProviders().map(p => ({ ...p }));
+      const list = getProviders().map(p => ({ ...p, models: [...(p.models || [])] }));
       let entry = list.find(p => p.name === name);
       if (entry) {
         entry.mask = maskSecret(secret);
         entry.on = true;
+        if (customModel && !entry.models.includes(customModel)) entry.models.unshift(customModel);
       } else {
-        list.push({ name, mask: maskSecret(secret), on: true });
+        list.push({ name, mask: maskSecret(secret), on: true, models: [customModel || 'custom-api-model'] });
       }
       saveProviders(list);
+      if (customModel) setActiveMainModel(customModel, 'API');
       renderSettings('keys');
     });
   }
@@ -3681,7 +3929,7 @@
       card.addEventListener('click', () => {
         if (card.classList.contains('active')) return;
         const next = card.dataset.themePick;
-        if (root.dataset.theme !== next) toggleTheme(card);
+        if (root.dataset.theme !== next) setTheme(next, card);
         $$('[data-theme-pick]', settingsContent).forEach(c => {
           const on = c === card;
           c.classList.toggle('active', on);
@@ -3836,7 +4084,7 @@
           <div class="set-row"><div class="set-info"><div class="set-name">Clear local threads</div><div class="set-desc">Remove saved conversation history from this device.</div></div><div class="set-control"><button class="btn btn-secondary btn-sm set-danger" id="setClearThreads">${icon('trash', 'icon icon-12')}Clear all</button></div></div>
         </div>`;
     } else if (section === 'appearance') {
-      const curTheme = root.dataset.theme === 'light' ? 'light' : 'dark';
+      const curTheme = root.dataset.theme || 'dark';
       const curFont = store.get('set.fontSize', '14 px');
       const curAlign = String(store.get('set.userAlign', 'Right')).toLowerCase();
       settingsContent.innerHTML = `
@@ -3847,10 +4095,17 @@
           <div class="set-row density-row">
             <div class="set-info">
               <div class="set-name">Color mode</div>
-              <div class="set-desc">Dark and light share the same luminance scale.</div>
+              <div class="set-desc">Choose a surface palette for the entire workspace.</div>
             </div>
-            <div class="preview-grid-2" role="radiogroup" aria-label="Color mode">
-              ${[['dark', 'Dark', 'Obsidian canvas'], ['light', 'Light', 'Paper canvas']].map(([id, label, sub]) => {
+            <div class="preview-grid-3" role="radiogroup" aria-label="Color mode">
+              ${[
+                ['dark', 'Dark', 'Matte graphite'],
+                ['oled', 'OLED', 'Pure black'],
+                ['light', 'Light', 'Paper canvas'],
+                ['nocturne', 'Nocturne', 'Cobalt night'],
+                ['moss', 'Moss', 'Calm sage slate'],
+                ['dusk', 'Dusk', 'Soft plum night']
+              ].map(([id, label, sub]) => {
                 const act = curTheme === id;
                 return `<button type="button" class="density-card ${act ? 'active' : ''}" data-theme-pick="${id}" role="radio" aria-checked="${act}">
                   <div class="theme-mini is-${id}" aria-hidden="true">
@@ -3897,6 +4152,7 @@
             </div>`;
           })()}
           ${prefSelect('Base font size', 'Scales chat messages, composer, and panels together.', 'fontSize', ['13 px', '14 px', '15 px'], '14 px')}
+          ${prefSelect('Monospace font', 'Font family for terminal, code blocks, and diffs.', 'monoFont', ['JetBrains Mono', 'Fira Code', 'SF Mono', 'Cascadia Code', 'System Mono'], 'JetBrains Mono')}
           ${prefSelect('Sent message alignment', 'Align your sent messages to the right or left.', 'userAlign', ['Right', 'Left'], 'Right')}
           ${prefToggle('Reduce motion', 'Calmer transitions and reduced canvas animation.', 'reduceMotion', false)}
         </div>`;
@@ -3982,7 +4238,7 @@
               }).join('')}
             </div>
           </div>
-          ${prefToggle('Overlay by default', 'Open voice mode as a floating card over the workspace.', 'voiceOverlayDefault', false)}
+          ${prefToggle('Minimize by default', 'Open voice mode as a compact equalizer above the chat box.', 'voiceOverlayDefault', false)}
         </div>
         <div class="set-group">
           <div class="set-group-head">Audio pipeline</div>
@@ -4021,21 +4277,55 @@
         </div>`;
     } else if (section === 'keys') {
       const providers = getProviders();
+      const curMain = store.get('set.activeModel', 'gemma4:27b');
+      const activeApiModels = providers.filter(p => p.on).flatMap(p => (p.models || []).map(m => ({ provider: p.name, model: m })));
+      const isApiMain = activeApiModels.some(x => x.model === curMain);
       settingsContent.innerHTML = `
         <h2>API Keys</h2>
-        <p>Bring your own provider keys. Secrets stay in the system keychain and never enter the thread.</p>
+        <p>Connect cloud provider keys and set any active API model as your main model.</p>
         <div class="set-group">
-          <div class="set-group-head">Connected providers</div>
-          ${providers.map(p => `<div class="set-row">
-            <div class="set-info"><div class="set-name">${esc(p.name)}</div><div class="set-desc mono" style="font-size:9.5px">${esc(p.mask)}</div></div>
-            <div class="set-control"><span class="key-status ${p.on ? 'on' : ''}"><i></i>${p.on ? 'Active' : 'Not set'}</span><button class="btn btn-secondary btn-sm" data-key-manage="${esc(p.name)}">Manage</button></div>
-          </div>`).join('')}
+          <div class="set-group-head"><span>Main model routing</span><span>${isApiMain ? 'Cloud API' : 'Local runtime'}</span></div>
+          <div class="set-row">
+            <div class="set-info">
+              <div class="set-name">Active main model</div>
+              <div class="set-desc">Switch between local models and your enabled API key models.</div>
+            </div>
+            <div class="set-control">
+              <select class="select" id="keyMainModelSelect" aria-label="Active main model">
+                <optgroup label="Local models">
+                  ${['gemma4:27b', 'qwen3-coder', 'llama3.2:3b'].map(m => `<option value="${m}"${curMain === m ? ' selected' : ''}>${m} (local)</option>`).join('')}
+                </optgroup>
+                ${activeApiModels.length ? `<optgroup label="API key models">
+                  ${activeApiModels.map(x => `<option value="${esc(x.model)}"${curMain === x.model ? ' selected' : ''}>${esc(x.model)} · ${esc(x.provider)}</option>`).join('')}
+                </optgroup>` : ''}
+              </select>
+            </div>
+          </div>
         </div>
         <div class="set-group">
-          <div class="set-group-head">Add a provider key</div>
-          <div class="set-row"><div class="set-info"><div class="set-name">Provider</div><div class="set-desc">Pick a hosted provider or a local endpoint.</div></div><div class="set-control"><select class="select" id="keyAddProvider" aria-label="Provider"><option>Custom endpoint</option><option>OpenAI</option><option>Anthropic</option><option>Google AI</option><option>OpenRouter</option></select></div></div>
-          <div class="set-row"><div class="set-info"><div class="set-name">Secret key</div><div class="set-desc">Stored locally and masked after save.</div></div><div class="set-control"><input class="field" id="keyAddSecret" type="password" placeholder="sk-…" aria-label="Secret key" autocomplete="off"><button class="btn btn-primary btn-sm" id="keyAddSave">Save</button></div></div>
-          <div class="set-group-note" id="keyAddNote">Keys are encrypted with the OS keychain. slate. never syncs them to a remote server.</div>
+          <div class="set-group-head">Connected providers</div>
+          ${providers.map(p => {
+            const pModels = p.models || [];
+            const usesThis = p.on && pModels.includes(curMain);
+            return `<div class="set-row" style="flex-wrap:wrap;gap:10px">
+              <div class="set-info">
+                <div class="set-name">${esc(p.name)} ${usesThis ? `<span class="ext-badge" style="margin-left:6px">Main: ${esc(curMain)}</span>` : ''}</div>
+                <div class="set-desc mono">${esc(p.mask)} · ${esc(pModels.join(', '))}</div>
+              </div>
+              <div class="set-control" style="flex-wrap:wrap">
+                <span class="key-status ${p.on ? 'on' : ''}"><i></i>${p.on ? 'Active' : 'Disabled'}</span>
+                ${p.on && pModels.length ? `<button type="button" class="btn ${usesThis ? 'btn-primary' : 'btn-secondary'} btn-sm" data-use-api-model="${esc(usesThis ? curMain : pModels[0])}">${usesThis ? 'Active main' : `Use ${esc(pModels[0])}`}</button>` : ''}
+                <button type="button" class="btn btn-secondary btn-sm" data-key-manage="${esc(p.name)}">Manage</button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="set-group">
+          <div class="set-group-head">Add or update provider key</div>
+          <div class="set-row"><div class="set-info"><div class="set-name">Provider</div><div class="set-desc">Pick a hosted provider or custom endpoint.</div></div><div class="set-control"><select class="select" id="keyAddProvider" aria-label="Provider"><option>OpenAI</option><option>Anthropic</option><option>Google AI</option><option>OpenRouter</option><option>Custom endpoint</option></select></div></div>
+          <div class="set-row"><div class="set-info"><div class="set-name">Model ID (optional)</div><div class="set-desc">Custom model name to register for this key.</div></div><div class="set-control"><input class="field" id="keyAddModel" placeholder="e.g. gpt-4o or claude-sonnet-4" aria-label="Model ID"></div></div>
+          <div class="set-row"><div class="set-info"><div class="set-name">Secret key</div><div class="set-desc">Stored locally and masked after save.</div></div><div class="set-control"><input class="field" id="keyAddSecret" type="password" placeholder="sk-…" aria-label="Secret key" autocomplete="off"><button type="button" class="btn btn-primary btn-sm" id="keyAddSave">Save</button></div></div>
+          <div class="set-group-note" id="keyAddNote">Keys stay on this device. Enable a provider to route chat and voice turns through its model.</div>
         </div>`;
     } else if (section === 'extensions') {
       const skills = getSkills();
@@ -4270,14 +4560,17 @@
       bootElapsed += dt;
       const { ctx, w, h } = fitCanvas(bootCanvas);
       const cross = clamp01((bootElapsed - 2.55) / 0.55);
-      const dark = root.dataset.theme === 'dark';
-      ctx.fillStyle = dark ? '#09090B' : '#FFFFFF';
+      const dark = !isLightTheme();
+      const bootBgMap = { oled: '#000000', dark: '#070709', light: '#FFFFFF', nocturne: '#060811', moss: '#070B09', dusk: '#0B0910' };
+      const bootInkMap = { light: [9, 9, 11], nocturne: [224, 242, 254], moss: [216, 232, 224], dusk: [230, 224, 248] };
+      const bootInk = bootInkMap[root.dataset.theme] || [250, 250, 250];
+      ctx.fillStyle = bootBgMap[root.dataset.theme] || '#070709';
       ctx.fillRect(0, 0, w, h);
       if (cross < 1) {
         ctx.save();
         ctx.globalAlpha = 1 - cross;
         renderAnimatedSlate(ctx, w, h, 'glitch', Math.min(bootElapsed, 2.69), {
-          isDark: dark, scaleRatio: 0.78, heightRatio: 0.52, showGrid: false, transparentBg: true, keepBg: true
+          isDark: dark, inkRgb: bootInk, scaleRatio: 0.78, heightRatio: 0.52, showGrid: false, transparentBg: true, keepBg: true
         });
         ctx.restore();
       }
@@ -4285,7 +4578,7 @@
         ctx.save();
         ctx.globalAlpha = cross;
         renderAnimatedSlate(ctx, w, h, 'ripple', bootElapsed % 3.2, {
-          isDark: dark, scaleRatio: 0.78, heightRatio: 0.52, showGrid: false, transparentBg: true, keepBg: true
+          isDark: dark, inkRgb: bootInk, scaleRatio: 0.78, heightRatio: 0.52, showGrid: false, transparentBg: true, keepBg: true
         });
         ctx.restore();
       }
@@ -4315,16 +4608,51 @@
   /* =====================================================================
      INIT
      ===================================================================== */
+  function overlayPanels() {
+    return window.matchMedia('(max-width: 1060px)').matches;
+  }
+  function syncPanelScrim() {
+    const scrim = $('#panelScrim');
+    if (!scrim) return;
+    const open = overlayPanels() &&
+      (!drawer.classList.contains('is-collapsed') || !inspector.classList.contains('is-collapsed'));
+    scrim.classList.toggle('on', open);
+    scrim.setAttribute('aria-hidden', String(!open));
+  }
+  function closeOverlayPanels() {
+    drawer.classList.add('is-collapsed');
+    inspector.classList.add('is-collapsed');
+    syncInspToggle();
+    syncPanelScrim();
+  }
+
+  let wasOverlayLayout = overlayPanels();
   function syncResponsive() {
-    if (window.innerWidth < 1060) inspector.classList.add('is-collapsed');
-    if (window.innerWidth < 780) drawer.classList.add('is-collapsed');
+    const overlay = overlayPanels();
+    if (overlay) {
+      inspector.classList.add('is-collapsed');
+      drawer.classList.add('is-collapsed');
+    } else if (wasOverlayLayout) {
+      inspector.classList.remove('is-collapsed');
+      drawer.classList.remove('is-collapsed');
+    }
+    wasOverlayLayout = overlay;
     syncInspToggle();
     clampPanels();
     syncRailPill();
     syncSettingsPill();
+    syncPanelScrim();
   }
   window.addEventListener('resize', syncResponsive);
+  window.addEventListener('resize', syncDiffFades);
+  document.addEventListener('scroll', e => {
+    if (e.target instanceof Element && e.target.matches('.diff-file')) syncDiffFades();
+  }, true);
   syncResponsive();
+  $('#panelScrim')?.addEventListener('click', closeOverlayPanels);
+  [drawer, inspector].forEach(el => {
+    new MutationObserver(syncPanelScrim).observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
 
 
   /* QoL: inline thread rename */
@@ -4389,9 +4717,10 @@
   } else {
     inspector.classList.add('is-collapsed');
   }
-  syncInspToggle();
+  syncResponsive();
   syncComposerMeta();
   syncSkillPop();
+  syncRuntimePopModels();
   renderInspector('changes');
   renderSettings('general');
   syncProfile();
