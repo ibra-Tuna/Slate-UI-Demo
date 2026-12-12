@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  static:
+    name: static checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: JavaScript parses
+        run: node --check app.js && node --check icons/dist/slate-icons.js
+      - name: Local files referenced by index.html exist
+        run: |
+          set -e
+          grep -oE '(href|src)="[^"#?:]+"' index.html | sed -E 's/^(href|src)="//; s/"$//' | sort -u | while read -r ref; do
+            case "$ref" in
+              http*|//*|data:*|"") continue ;;
+            esac
+            if [ ! -e "$ref" ]; then echo "missing: $ref"; exit 1; fi
+            echo "ok: $ref"
+          done
+      - name: Icon sprite and stylesheet are present and non-empty
+        run: test -s icons/dist/slate-icons.svg && test -s icons/dist/slate-icons.css
