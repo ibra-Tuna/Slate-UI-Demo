@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-reduce-motion="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>slate. icons — preview</title>
+<meta name="color-scheme" content="dark light">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" data-optional-font>
+<link rel="stylesheet" href="dist/slate-icons.css">
+<link rel="stylesheet" href="preview/preview.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to icons</a>
+
+<header class="hdr" id="top">
+  <div class="hdr-row">
+    <a class="brand" href="#top" aria-label="slate. icons — back to top">
+      <span class="wordmark" id="wordmark" aria-hidden="true"></span>
+      <span class="brand-sub">icons</span>
+      <span class="ver" id="ver">v2</span>
+    </a>
+    <dl class="counts" id="counts" aria-label="Icon counts"></dl>
+    <div class="ctrls" role="group" aria-label="Preview controls">
+      <label class="search">
+        <span class="sr">Search icons</span>
+        <span class="search-ic" data-icon="search"></span>
+        <input id="q" type="search" placeholder="Search names, tags…" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+      <div class="seg" role="radiogroup" aria-label="Theme" id="themeSeg">
+        <button type="button" role="radio" data-theme-set="dark" aria-checked="true">Dark</button>
+        <button type="button" role="radio" data-theme-set="light" aria-checked="false">Light</button>
+        <button type="button" role="radio" data-theme-set="nocturne" aria-checked="false">Nocturne</button>
+        <button type="button" role="radio" data-theme-set="sand" aria-checked="false">Sand</button>
+      </div>
+      <label class="size">
+        <span class="lbl">Size</span>
+        <input id="size" type="range" min="11" max="48" step="1" value="24" aria-label="Icon size in pixels">
+        <output id="sizeOut" for="size">24px</output>
+      </label>
+      <label class="switch" title="Sets html[data-reduce-motion=on]">
+        <input type="checkbox" id="rm" role="switch">
+        <span class="sw" aria-hidden="true"></span>
+        <span class="lbl">Reduced motion</span>
+      </label>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#static">Static <span data-count="static"></span></a>
+    <a href="#animated">Animated <span data-count="animated"></span></a>
+    <a href="#pixel">Pixel <span data-count="pixel"></span></a>
+    <a href="#context">In context</a>
+    <a href="#compare">Before / after <span data-count="existing"></span></a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="sec" id="static" aria-labelledby="h-static">
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow">01 · Sprite</p>
+        <h2 id="h-static">Static icons</h2>
+        <p class="lede">Every <code>&lt;symbol id="i-*"&gt;</code> in <code>slate-icons.svg</code>. ★ keeps an id the app already uses. Click a tile for sizes, markup and metadata.</p>
+      </div>
+      <div class="seg seg-sm" role="radiogroup" aria-label="Filter static icons" id="staticFilter">
+        <button type="button" role="radio" data-filter="all" aria-checked="true">All</button>
+        <button type="button" role="radio" data-filter="existing" aria-checked="false">★ App</button>
+        <button type="button" role="radio" data-filter="new" aria-checked="false">New</button>
+      </div>
+    </div>
+    <div class="grid" id="staticGrid"></div>
+    <p class="pending" id="staticPending" hidden></p>
+  </section>
+
+  <section class="sec" id="animated" aria-labelledby="h-anim">
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow">02 · Inline runtime</p>
+        <h2 id="h-anim">Animated icons</h2>
+        <p class="lede">Parts of the icon move — strokes draw, lids lift, pixels light. Grouped by trigger. Hover tiles, press states, or let the auto-demo run.</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="autoDemo" role="switch">
+        <span class="sw" aria-hidden="true"></span>
+        <span class="lbl">Auto-demo</span>
+      </label>
+    </div>
+    <div id="animGroups"></div>
+  </section>
+
+  <section class="sec" id="pixel" aria-labelledby="h-pixel">
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow">03 · Dot matrix</p>
+        <h2 id="h-pixel">Pixel glyphs</h2>
+        <p class="lede">Empty states and brand moments, drawn on the same square grid as the <code>slate.</code> wordmark. Shown at 64px.</p>
+      </div>
+      <button type="button" class="btn" id="pixelReplay"><span data-icon="refresh"></span>Replay all</button>
+    </div>
+    <div class="grid grid-pixel" id="pixelGrid"></div>
+  </section>
+
+  <section class="sec" id="context" aria-labelledby="h-ctx">
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow">04 · Mockups</p>
+        <h2 id="h-ctx">In context</h2>
+        <p class="lede">The set inside Slate's own chrome, using Slate tokens. Everything is live: press <b>Send</b>, toggle the mic, copy a message, flip the theme from the title bar. Dashed boxes mark icons not built yet.</p>
+      </div>
+    </div>
+    <div id="mock"></div>
+  </section>
+
+  <section class="sec" id="compare" aria-labelledby="h-cmp">
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow">05 · Migration</p>
+        <h2 id="h-cmp">Before / after</h2>
+        <p class="lede">Every icon the app uses today: stock Lucide (old) against the Slate redesign, at the two sizes the UI actually renders — 16px and 13px.</p>
+      </div>
+      <div class="seg seg-sm" role="radiogroup" aria-label="Before / after background" id="cmpBg">
+        <button type="button" role="radio" data-bg="tile" aria-checked="true">Tiles</button>
+        <button type="button" role="radio" data-bg="row" aria-checked="false">Inline</button>
+      </div>
+    </div>
+    <div class="cmp" id="cmpGrid"></div>
+  </section>
+
+  <footer class="foot">
+    <span class="mono" id="footInfo"></span>
+    <a href="#top" class="mono">Back to top ↑</a>
+  </footer>
+</main>
+
+<dialog class="detail" id="detail" aria-labelledby="dTitle">
+  <div class="d-inner">
+    <div class="d-head">
+      <div>
+        <p class="eyebrow" id="dKind"></p>
+        <h3 id="dTitle"></h3>
+      </div>
+      <div class="d-nav">
+        <button type="button" class="ib" id="dPrev" aria-label="Previous icon"><span data-icon="chevron-left"></span></button>
+        <button type="button" class="ib" id="dNext" aria-label="Next icon"><span data-icon="chevron-right"></span></button>
+        <button type="button" class="ib" id="dClose" aria-label="Close"><span data-icon="x"></span></button>
+      </div>
+    </div>
+    <div class="d-sizes" id="dSizes"></div>
+    <div class="d-ctrl" id="dCtrl"></div>
+    <p class="d-desc" id="dDesc"></p>
+    <dl class="d-meta" id="dMeta"></dl>
+    <div class="d-code" id="dCode"></div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="dist/slate-icons.sprite.js"></script>
+<script src="preview/old-sprite.js"></script>
+<script src="dist/slate-icons.js"></script>
+<script src="preview/preview.js"></script>
+</body>
+</html>
